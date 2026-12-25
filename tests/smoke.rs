@@ -111,6 +111,39 @@ fn a_colon_starting_a_line_pairs_what_came_before() {
     assert_eq!(elements("a\n: b\n: c\n\nd\n: e\n"), [pair(pair(text("a"), text("b")), text("c")), pair(text("d"), text("e"))]);
 }
 
+/// Lines that are all pairs are a pair each, up to the next blank line; one
+/// line without a colon, and they are read as one text.
+#[test]
+fn lines_of_pairs_are_a_pair_each() {
+    let two = || [pair(text("name"), text("Bob")), pair(text("age"), text("12"))];
+    assert_eq!(elements("name: Bob\nage: 12\n"), two());
+    assert_eq!(elements("name: Bob <:-> a comment\n<:-> another\nage: 12\n\nafter\n"), [two().as_slice(), &[text("after")]].concat());
+    assert_eq!(cdnf::parse("::a::\nname: Bob\nage: 12\n").expect("parsed").sections[0].elements, two());
+    assert_eq!(elements("a: b: c\nd: e\n"), [pair(text("a"), pair(text("b"), text("c"))), pair(text("d"), text("e"))]);
+    assert_eq!(elements("a:\nb: c\n"), [pair(text("a"), pair(text("b"), text("c")))]);
+    assert_eq!(elements("a: b\nc\nd: e\n"), [pair(text("a"), pair(text("b\nc\nd"), text("e")))]);
+    assert_eq!(elements("a: b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
+    assert_eq!(elements("- a: b\n- c: d\n"), [list(vec![pair(text("a"), text("b")), pair(text("c"), text("d"))])]);
+}
+
+/// Texts of several lines on either side of a pair, written, read back.
+#[test]
+fn pairs_of_several_lines_are_written_back() -> Result<(), CdnfError> {
+    let lines = "b\nc";
+    let written = CdnfWriter::new()
+        .pair().text("a")?.pair().text(lines)?.text("d")?
+        .pair().text(lines)?.pair().text("a")?.text(lines)?
+        .pair().text("a")?.pair().text("d")?.pair().text(lines)?.text(lines)?
+        .finish();
+    let expected = [
+        pair(text("a"), pair(text(lines), text("d"))),
+        pair(text(lines), pair(text("a"), text(lines))),
+        pair(text("a"), pair(text("d"), pair(text(lines), text(lines)))),
+    ];
+    assert_eq!(elements(&written), expected, "{written}");
+    Ok(())
+}
+
 /// A pair's right is an empty text if no text or list comes.
 #[test]
 fn a_right_with_nothing_after_the_colon_is_an_empty_text() {

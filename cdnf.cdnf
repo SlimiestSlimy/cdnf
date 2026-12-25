@@ -158,17 +158,26 @@ right of a very long pair
 Note: A text body on the right side of a pair, followed by more text on the very next line forms a single text body. For example:
 
 text body 1 : text
-body 2 : text body 3 <:-> parses as (text body 1, (text\nbody 2, text body 3))
+body 2
+body 3 : text body 4 <:-> parses as (text body 1, (text\nbody 2\nbody 3, text body 4))
 
-So pairs one after another are parted by a blank line, or written as list items.
+But where every line up to the next blank line has a colon that makes a pair, each line is a pair of its own.
+
+name: Bob
+age: 12 <:-> parses to two pairs, ("name", "Bob") and ("age", "12")
+
+A quote starting a later line is still plain text, so a left that needs quotes goes after a blank line or a dash.
+
+Other pairs one after another are parted by a blank line, or written as list items.
 
 - name: Bob
 - age: 12 <:-> parses to [("name", "Bob"), ("age", "12")]
 
-Where a text body's lines end never changes what its colons mean.
+Where else a text body's lines end never changes what its colons mean.
 
 a long text: with a second
-colon on a later line: reads as it would on one line <:-> parses to ("a long text", ("with a second\ncolon on a later line", "reads as it would on one line"))
+colon, but not
+on every line: reads as it would on one line <:-> parses to ("a long text", ("with a second\ncolon, but not\non every line", "reads as it would on one line"))
 
 
 :::::a colon with nothing before it:::::

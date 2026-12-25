@@ -62,7 +62,19 @@ pub(crate) fn tokens(text: &str) -> Result<Vec<Located>, CdnfError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut tokenizer = Tokenizer { text, at: 0, line: 1, tokens: Vec::new() };
     tokenizer.read_all()?;
+    part_pairs(&mut tokenizer.tokens);
     Ok(tokenizer.tokens)
+}
+
+/// Where every line up to the next blank line is a pair, each is a pair of
+/// its own: the line ends between them made blank lines.
+fn part_pairs(tokens: &mut [Located]) {
+    let is_a_pair = |line: &[Located]| matches!(line[0].token, Token::Text(_) | Token::Quoted(_)) && line.iter().any(|located| located.token == Token::Colon);
+    for lines in tokens.split_mut(|located| matches!(located.token, Token::BlankLine | Token::SectionHeader { .. })) {
+        if lines.split(|located| located.token == Token::LineEnd).filter(|line| !line.is_empty()).all(is_a_pair) {
+            lines.iter_mut().filter(|located| located.token == Token::LineEnd).for_each(|located| located.token = Token::BlankLine);
+        }
+    }
 }
 
 /// A text being tokenized.
