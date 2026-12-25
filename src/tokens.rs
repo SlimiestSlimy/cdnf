@@ -9,11 +9,20 @@ use crate::CdnfError;
 /// What opens a comment, anywhere outside a quoted text.
 pub(crate) const COMMENT_MARK: &str = "<:->";
 
+/// The colons around a section's name at the first level.
+pub(crate) const FIRST_SECTION_COLONS: usize = 2;
+
+/// Whether a word ends where `after` starts: a space, the line's end or a
+/// comment there.
+fn ends_a_word(after: &str) -> bool {
+    after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(COMMENT_MARK)
+}
+
 /// One token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Token {
-    /// A line of a section's name between colons, as many on each side:
-    /// how deep the section is, and its name.
+    /// A line of a section's name between colons, as many on each side,
+    /// two at the least: how deep the section is, and its name.
     SectionHeader {
         /// The colons on each side.
         colons: usize,
@@ -24,7 +33,8 @@ pub(crate) enum Token {
     Dash,
     /// Two dashes at a line's start: a list's last item opens.
     LastDash,
-    /// A colon, not at a line's start, that makes a pair.
+    /// A colon that makes a pair: at a line's start only after a list,
+    /// which the parser sees to.
     Colon,
     /// Text on one line between two marks, its ends' spaces let go.
     Text(String),
@@ -47,8 +57,7 @@ pub(crate) struct Located {
 }
 
 /// The tokens of `text`, in order, a byte order mark at its start let
-/// go: or the first thing wrong in it -- a section's line not right, or
-/// a quote never closed.
+/// go: or the first thing wrong in it, a section's line not right.
 pub(crate) fn tokens(text: &str) -> Result<Vec<Located>, CdnfError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut tokenizer = Tokenizer { text, at: 0, line: 1, tokens: Vec::new() };
@@ -109,13 +118,38 @@ impl Tokenizer<'_> {
         }
     }
 
-    /// Whether a colon here makes a pair: a space, the line's end or a
-    /// comment after it.
+    /// Whether a colon here makes a pair: a word ending past it.
     fn at_pair_colon(&self) -> bool {
-        self.peek() == Some(b':') && {
-            let after = &self.text[self.at + 1..];
-            after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(COMMENT_MARK)
+        self.peek() == Some(b':') && ends_a_word(&self.text[self.at + 1..])
+    }
+
+    /// Whether colons here end a word, which closes a section's name.
+    fn at_closing_colons(&self) -> bool {
+        let colons = self.run_of(b':');
+        colons > 0 && ends_a_word(&self.text[self.at + colons..])
+    }
+
+    /// What comes after the closing quote of the quote here, spaces let
+    /// go: nothing if it never closes.
+    fn after_closing_quote(&self) -> Option<&str> {
+        let bytes = self.text.as_bytes();
+        let mut closing = self.at + 1;
+        while bytes.get(closing)? != &b'"' {
+            closing += if bytes[closing] == b'\\' && bytes.get(closing + 1) == Some(&b'"') { 2 } else { 1 };
         }
+        Some(self.text[closing + 1..].trim_start_matches(|character: char| character.is_whitespace() && character != '\n'))
+    }
+
+    /// Whether the quote here opens a quoted text: it closes, and a word
+    /// ends after it, or a pair's colon follows. Else it is text.
+    fn at_quoted_element(&self) -> bool {
+        self.after_closing_quote().is_some_and(|after| ends_a_word(after) || after.strip_prefix(':').is_some_and(ends_a_word))
+    }
+
+    /// Whether the quote here opens a quoted name: it closes, and the
+    /// section's closing colons follow.
+    fn at_quoted_name(&self) -> bool {
+        self.after_closing_quote().is_some_and(|after| after.starts_with(':') && ends_a_word(after.trim_start_matches(':')))
     }
 
     /// How many dashes open an item here: 1 or 2, a space or the line's
@@ -167,18 +201,19 @@ impl Tokenizer<'_> {
     }
 
     /// One line with something on it, from its first mark to past its
-    /// line's end: a section's line -- at the line's very start, none
-    /// `indented` -- or its tokens, a dash first, or two, if it starts
-    /// with them.
+    /// line's end: a section's line, two colons or more opening it -- at
+    /// the line's very start, none `indented` -- or its tokens, a dash
+    /// first, or two, if it starts with them.
     fn read_line(&mut self, indented: bool) -> Result<(), CdnfError> {
-        match (self.peek(), self.item_dashes()) {
-            (Some(b':'), _) if indented => return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons"),
-            (Some(b':'), _) => self.section_header()?,
-            (_, 1) => {
+        let opens_a_section = self.run_of(b':') >= FIRST_SECTION_COLONS;
+        match self.item_dashes() {
+            _ if opens_a_section && indented => return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons"),
+            _ if opens_a_section => self.section_header()?,
+            1 => {
                 self.push(Token::Dash);
                 self.at += 1;
             }
-            (_, 2) => {
+            2 => {
                 self.push(Token::LastDash);
                 self.at += 2;
             }
@@ -198,9 +233,9 @@ impl Tokenizer<'_> {
                     self.push(Token::Colon);
                     self.at += 1;
                 }
-                Some(b'"') if self.element_may_start() => {
+                Some(b'"') if self.element_may_start() && self.at_quoted_element() => {
                     let opened_on = self.line;
-                    let quoted = self.quoted()?;
+                    let quoted = self.quoted();
                     self.tokens.push(Located { token: Token::Quoted(quoted), line: opened_on });
                 }
                 Some(_) => {
@@ -217,14 +252,7 @@ impl Tokenizer<'_> {
         let colons = self.run_of(b':');
         self.at += colons;
         self.skip_spaces();
-        let name = if self.peek() == Some(b'"') {
-            self.quoted()?
-        } else {
-            let run = self.text_run();
-            let name = run.trim_end_matches(':');
-            self.at -= run.len() - name.len();
-            name.trim_end().to_string()
-        };
+        let name = if self.peek() == Some(b'"') && self.at_quoted_name() { self.quoted() } else { self.text_up_to(Self::at_closing_colons) };
         self.skip_spaces();
         let closing = self.run_of(b':');
         if closing != colons {
@@ -246,8 +274,14 @@ impl Tokenizer<'_> {
     /// Text up to the next mark or the line's end, its ends' spaces let
     /// go: a quote within it is text.
     fn text_run(&mut self) -> String {
+        self.text_up_to(Self::at_pair_colon)
+    }
+
+    /// Text up to where `stops` says, a comment or the line's end, its
+    /// ends' spaces let go.
+    fn text_up_to(&mut self, stops: fn(&Self) -> bool) -> String {
         let run_began = self.at;
-        while !matches!(self.peek(), None | Some(b'\n')) && !self.at_pair_colon() && !self.at_comment() {
+        while !matches!(self.peek(), None | Some(b'\n')) && !stops(self) && !self.at_comment() {
             self.at += 1;
         }
         self.text[run_began..self.at].trim_end().to_string()
@@ -255,14 +289,12 @@ impl Tokenizer<'_> {
 
     /// A quoted text: what lies between its quotes as written, line ends
     /// and marks with it, but its escapes.
-    fn quoted(&mut self) -> Result<String, CdnfError> {
-        let opened_on = self.line;
+    fn quoted(&mut self) -> String {
         self.at += 1;
         let mut quoted = Vec::new();
         loop {
             match self.peek() {
-                None => return Self::refused(opened_on, "a quote never closed"),
-                Some(b'"') => break,
+                None | Some(b'"') => break,
                 Some(b'\\') if self.text.as_bytes().get(self.at + 1) == Some(&b'"') => {
                     quoted.push(b'"');
                     self.at += 2;
@@ -276,6 +308,6 @@ impl Tokenizer<'_> {
             self.at += 1;
         }
         self.at += 1;
-        Ok(String::from_utf8_lossy(&quoted).into_owned())
+        String::from_utf8_lossy(&quoted).into_owned()
     }
 }

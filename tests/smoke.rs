@@ -36,6 +36,19 @@ fn the_rules_file_reads() {
     cdnf::parse(include_str!("../cdnf.cdnf")).expect("the rules read");
 }
 
+/// Every file of `smokepass/` reads: prose, and others' formats, which
+/// read as text and pairs.
+#[test]
+fn every_smokepass_file_reads() {
+    let smokepass_folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/smokepass");
+    let files: Vec<_> = std::fs::read_dir(smokepass_folder).expect("the smokepass folder").map(|file| file.expect("a file").path()).collect();
+    assert!(!files.is_empty(), "no smokepass file");
+    for file in files {
+        let smoke = std::fs::read_to_string(&file).expect("a smokepass file");
+        cdnf::parse(&smoke).unwrap_or_else(|refusal| panic!("{}: {refusal:?}", file.display()));
+    }
+}
+
 /// Every file of `smokefail/` is refused.
 #[test]
 fn every_smokefail_file_is_refused() {
@@ -61,13 +74,125 @@ fn text_needs_no_quotes() {
     assert_eq!(elements("\u{feff}a\u{a0}:\u{a0}b\r\n"), [pair(text("a"), text("b"))]);
 }
 
+/// A colon starting the line after a list: it ends a list still going on
+/// and pairs it, or passes those ended by their last item to the pair that
+/// holds them.
+#[test]
+fn a_colon_after_a_list_pairs_it() {
+    let inner = || list(vec![text("x"), text("y")]);
+    assert_eq!(elements("- x\n- y\n: z\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("- x\n- y\n:\n\nz\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("- x\n- y\n\n\n: z\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("a :\n- x\n-- y\n\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
+    assert_eq!(elements("- x\n      : z\n"), [pair(list(vec![text("x")]), text("z"))]);
+    assert_eq!(elements("a :\n- x\n- y\n: z\n"), [pair(text("a"), pair(inner(), text("z")))]);
+    assert_eq!(elements("a :\n- x\n-- y\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
+    assert_eq!(elements("- a :\n    -- b :\n        -- c\n: z\n- d\n"), [list(vec![pair(pair(text("a"), list(vec![pair(text("b"), list(vec![text("c")]))])), text("z")), text("d")])]);
+    assert_eq!(elements("- a : b\n: z\n"), [pair(list(vec![pair(text("a"), text("b"))]), text("z"))]);
+    assert_eq!(elements("- x\n- y\n<:-> a comment is no line\n: z\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("- x\n- y\n:<:-> a comment\nz\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("- x\n  on two lines\n- y\n: z\n"), [pair(list(vec![text("x\non two lines"), text("y")]), text("z"))]);
+    assert_eq!(elements("- \"x\"\n- \"y\"\n: \"z\"\n"), [pair(inner(), text("z"))]);
+    assert_eq!(elements("a : b :\n-- x\n: z\n"), [pair(text("a"), pair(pair(text("b"), list(vec![text("x")])), text("z")))]);
+    assert_eq!(elements("- x\n: - y\n"), [pair(list(vec![text("x")]), text("- y"))]);
+    assert_eq!(elements("- x\n:\n- y\n-- z\n\nafter\n"), [pair(list(vec![text("x")]), list(vec![text("y"), text("z")])), text("after")]);
+    assert_eq!(elements("- x\n: a : b\n"), [pair(list(vec![text("x")]), pair(text("a"), text("b")))]);
+}
+
+/// A colon starting a line pairs the element before it, whatever it is.
+#[test]
+fn a_colon_starting_a_line_pairs_what_came_before() {
+    assert_eq!(elements("a term\n: its definition\n"), [pair(text("a term"), text("its definition"))]);
+    assert_eq!(elements("a term\n\n:   its definition\n"), [pair(text("a term"), text("its definition"))]);
+    assert_eq!(elements("on two\nlines\n: right\n"), [pair(text("on two\nlines"), text("right"))]);
+    assert_eq!(elements("a : b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
+    assert_eq!(elements("\"a\"\n: b\n"), [pair(text("a"), text("b"))]);
+    assert_eq!(elements("- x\n-- y\n: z\n"), [pair(list(vec![text("x"), text("y")]), text("z"))]);
+    assert_eq!(elements("a\n: b\n: c\n\nd\n: e\n"), [pair(pair(text("a"), text("b")), text("c")), pair(text("d"), text("e"))]);
+}
+
+/// A pair's right is an empty text if no text or list comes.
+#[test]
+fn a_right_with_nothing_after_the_colon_is_an_empty_text() {
+    assert_eq!(elements("a pull request. :smile:\n"), [pair(text("a pull request. :smile"), text(""))]);
+    assert_eq!(elements("the end:"), [pair(text("the end"), text(""))]);
+    assert_eq!(elements("the end :  \n\n<:-> a comment\n"), [pair(text("the end"), text(""))]);
+    assert_eq!(elements("\"a\" :\n"), [pair(text("a"), text(""))]);
+    assert_eq!(elements("- x\n:\n"), [pair(list(vec![text("x")]), text(""))]);
+    assert_eq!(elements("a : : b\n"), [pair(pair(text("a"), text("")), text("b"))]);
+    assert_eq!(elements("- a :\n- b\n"), [list(vec![pair(text("a"), list(vec![text("b")]))])]);
+    let document = cdnf::parse("the items are:\n\n::items::\n").expect("parsed");
+    assert_eq!(document.elements, [pair(text("the items are"), text(""))]);
+    assert_eq!(document.sections[0].name, "items");
+}
+
+/// A pair's left is an empty text if nothing comes before its colon.
+#[test]
+fn a_left_with_nothing_before_the_colon_is_an_empty_text() {
+    assert_eq!(elements(": hello\n"), [pair(text(""), text("hello"))]);
+    assert_eq!(elements(":\nits right\n"), [pair(text(""), text("its right"))]);
+    assert_eq!(elements(":\n"), [pair(text(""), text(""))]);
+    assert_eq!(elements("- : x\n"), [list(vec![pair(text(""), text("x"))])]);
+    assert_eq!(cdnf::parse("::a::\n: b\n").expect("parsed").sections[0].elements, [pair(text(""), text("b"))]);
+}
+
+/// A dash with no element on its line holds an empty text: the next line
+/// never its item.
+#[test]
+fn an_item_with_no_element_is_an_empty_text() {
+    assert_eq!(elements("- a\n-\n- b\n"), [list(vec![text("a"), text(""), text("b")])]);
+    assert_eq!(elements("-\nnot its item\n"), [list(vec![text("")]), text("not its item")]);
+    assert_eq!(elements("--\n"), [list(vec![text("")])]);
+    assert_eq!(elements("- <:-> a comment\n"), [list(vec![text("")])]);
+    assert_eq!(elements("-"), [list(vec![text("")])]);
+    assert_eq!(elements("-\n: z\n"), [pair(list(vec![text("")]), text("z"))]);
+}
+
+/// A text anyone can write never runs the stack out: nesting past the
+/// deepest is refused, each way of nesting, and just under it reads.
+#[test]
+fn nesting_has_a_limit() {
+    for (nesting, inside_the_limit) in [("a : ", 400), ("a\n: ", 400), ("- a :\n", 200), (": \n", 400)] {
+        assert!(cdnf::parse(&nesting.repeat(inside_the_limit)).is_ok(), "{nesting:?} {inside_the_limit}");
+        assert!(cdnf::parse(&nesting.repeat(100_000)).is_err(), "{nesting:?}");
+    }
+}
+
+/// One colon never opens a section: it makes a pair, a space after it, or
+/// it is text.
+#[test]
+fn one_colon_never_opens_a_section() {
+    assert_eq!(elements("- x\n: a :\nb\n"), [pair(list(vec![text("x")]), pair(text("a"), text("b")))]);
+    assert_eq!(elements(":)\n:x\n"), [text(":)\n:x")]);
+    assert_eq!(elements(":a: b\n"), [pair(text(":a"), text("b"))]);
+    let document = cdnf::parse("- x\n:: a section ::\n").expect("parsed");
+    assert_eq!(document.elements, [list(vec![text("x")])]);
+    assert_eq!(document.sections[0].name, "a section");
+}
+
 /// Section names follow the rules of any text.
 #[test]
 fn section_names_are_text_bodies() {
     let name = |text: &str| cdnf::parse(text).expect("parsed").sections[0].name.clone();
-    assert_eq!(name(":12:54:\n"), "12:54");
-    assert_eq!(name(":\"a: b::\": <:-> a comment\n"), "a: b::");
-    assert_eq!(name(":  spaced  :\n"), "spaced");
+    assert_eq!(name("::12:54::\n"), "12:54");
+    assert_eq!(name("::\"a: b::\":: <:-> a comment\n"), "a: b::");
+    assert_eq!(name("::  spaced  ::\n"), "spaced");
+}
+
+/// A quote opens a quoted text if only a pair's colon, a comment or the
+/// line's end follows its closing quote: else all of it is text.
+#[test]
+fn a_quote_only_opens_what_stands_alone() {
+    assert_eq!(elements("\"a\" b\n"), [text("\"a\" b")]);
+    assert_eq!(elements("\"a\":b\n"), [text("\"a\":b")]);
+    assert_eq!(elements("\"I agree,\" he replied, \"we are.\"\n"), [text("\"I agree,\" he replied, \"we are.\"")]);
+    assert_eq!(elements("\"never closed\n"), [text("\"never closed")]);
+    assert_eq!(elements("a : \"b\" c\n"), [pair(text("a"), text("\"b\" c"))]);
+    assert_eq!(elements("- \"a\" b\n"), [list(vec![text("\"a\" b")])]);
+    assert_eq!(elements("\"a b\"\n"), [text("a b")]);
+    assert_eq!(elements("\"a: b\" : c\n"), [pair(text("a: b"), text("c"))]);
+    assert_eq!(elements("\"a\" <:-> a comment\n"), [text("a")]);
+    assert_eq!(cdnf::parse("::\"a\" b::\n").expect("parsed").sections[0].name, "\"a\" b");
 }
 
 /// A quoted text: only `\"` escapes.
@@ -83,9 +208,9 @@ fn only_a_quote_escapes() {
 fn a_quoted_last_backslash_is_refused() -> Result<(), CdnfError> {
     let writer = CdnfWriter::new;
     assert!(writer().text("a: b\\").is_err());
-    assert!(writer().pair("a: b\\").is_err());
+    assert!(writer().pair().text("a: b\\").is_err());
     assert!(writer().section("a: b\\").is_err());
-    assert!(writer().pair("a")?.text("a: b\\").is_err());
+    assert!(writer().pair().text("a")?.text("a: b\\").is_err());
     assert_eq!(elements(&writer().text("C:\\games\\")?.finish()), [text("C:\\games\\")]);
     Ok(())
 }
@@ -101,10 +226,49 @@ fn names_no_line_holds_are_refused() -> Result<(), CdnfError> {
     Ok(())
 }
 
+/// Lefts of every kind, written, read back as built.
+#[test]
+fn every_left_is_written_back() -> Result<(), CdnfError> {
+    let inner = || list(vec![text("x"), text("y")]);
+    let list_left = CdnfWriter::new().pair().list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    assert_eq!(elements(&list_left), [pair(inner(), text("z"))], "{list_left}");
+    let list_left_inside = CdnfWriter::new().pair().text("a")?.pair().list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    assert_eq!(elements(&list_left_inside), [pair(text("a"), pair(inner(), text("z")))], "{list_left_inside}");
+    let pair_left = CdnfWriter::new().pair().pair().text("a")?.list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    assert_eq!(elements(&pair_left), [pair(pair(text("a"), inner()), text("z"))], "{pair_left}");
+    let lists_both_sides = CdnfWriter::new().pair().list().text("x")?.text("y")?.end_list()?.list().text("x")?.text("y")?.end_list()?.text("after")?.finish();
+    assert_eq!(elements(&lists_both_sides), [pair(inner(), inner()), text("after")], "{lists_both_sides}");
+    let climbing = CdnfWriter::new()
+        .list()
+            .pair()
+                .pair().text("a")?.list()
+                    .pair().text("b")?.list().text("c")?.end_list()?
+                .end_list()?
+            .text("rightside")?
+            .text("d")?
+        .end_list()?
+        .finish();
+    let held = list(vec![pair(text("b"), list(vec![text("c")]))]);
+    assert_eq!(elements(&climbing), [list(vec![pair(pair(text("a"), held), text("rightside")), text("d")])], "{climbing}");
+    Ok(())
+}
+
+/// What the format has no way to write is refused where the list ends.
+#[test]
+fn what_no_colon_can_reach_is_refused() -> Result<(), CdnfError> {
+    let left_pair_last = CdnfWriter::new().list().pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list();
+    assert!(left_pair_last.is_err());
+    let left_pair_deep_in_the_last = CdnfWriter::new().list().pair().text("k")?.pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list();
+    assert!(left_pair_deep_in_the_last.is_err());
+    let left_list_ending_in_a_list = CdnfWriter::new().pair().list().pair().text("a")?.list().text("x")?.end_list()?.end_list();
+    assert!(left_list_ending_in_a_list.is_err());
+    Ok(())
+}
+
 /// Texts that look like marks, written, read back as they are.
 #[test]
 fn awkward_texts_are_written_back() -> Result<(), CdnfError> {
-    for each in ["", "- a", "-- a", "-", "--", "a: b", "a:", ":a", "12:54", "-5", "\"a", "a\"b", "<:->", "a<:->b", " a", "a\n\nb", "a\n- b", "a\n: b", "\\\"", "#ff8800"] {
+    for each in ["", "- a", "-- a", "-", "--", "a: b", "a:", ":a", ":)", ": a", ":", "::", "::a", "12:54", "-5", "\"a", "a\"b", "<:->", "a<:->b", " a", "a\n\nb", "a\n- b", "a\n: b", "\\\"", "#ff8800"] {
         let written = CdnfWriter::new().text(each)?.finish();
         assert_eq!(elements(&written), [text(each)], "{written}");
     }
@@ -118,33 +282,33 @@ fn a_written_tree_reads_back() -> Result<(), CdnfError> {
     let written = CdnfWriter::new()
         .text("before any section\non two lines")?
         .section("first")?
-            .pair("name")?.text("smoke")?
-            .pair("a")?.pair("b")?.text("c")?
-            .pair("a body\ngoes on")?.text("and its pair\nindented lines\nread alike")?
+            .pair().text("name")?.text("smoke")?
+            .pair().text("a")?.pair().text("b")?.text("c")?
+            .pair().text("a body\ngoes on")?.text("and its pair\nindented lines\nread alike")?
             .section("lists")?
-                .pair("items")?.list()
+                .pair().text("items")?.list()
                     .text("one")?
-                    .pair("two")?.text("paired")?
+                    .pair().text("two")?.text("paired")?
                     .text("three\non two lines")?
-                    .pair("nested")?.list().text("inner one")?.text("inner two")?.end_list()
+                    .pair().text("nested")?.list().text("inner one")?.text("inner two")?.end_list()?
                     .text("back in the outer list")?
-                    .pair("spaced out")?.text("xd")?
-                    .pair("two deep")?.list().pair("one deep")?.list().text("c1")?.text("c2")?.end_list().end_list()
+                    .pair().text("spaced out")?.text("xd")?
+                    .pair().text("two deep")?.list().pair().text("one deep")?.list().text("c1")?.text("c2")?.end_list()?.end_list()?
                     .text("back after two lists ended at once")?
-                    .pair("nested again")?.list().text("inner three")?.end_list()
-                .end_list()
+                    .pair().text("nested again")?.list().text("inner three")?.end_list()?
+                .end_list()?
                 .text("after the list")?
                 .section("deeper")?
-                    .pair("key")?.text("value after a blank line")?
+                    .pair().text("key")?.text("value after a blank line")?
                 .end_section()
             .end_section()
             .section("quotes")?
-                .pair("a quoted key: with a colon")?.text("a value\non two lines, \"escaped\" and C:\\games\\ on")?
-                .pair("he said \"hi\"")?.text("a quote mid-text is text")?
+                .pair().text("a quoted key: with a colon")?.text("a value\non two lines, \"escaped\" and C:\\games\\ on")?
+                .pair().text("he said \"hi\"")?.text("a quote mid-text is text")?
             .end_section()
         .end_section()
         .section("second")?
-            .list().text("last")?.end_list()
+            .list().text("last")?.end_list()?
         .end_section()
         .finish();
     let deeper = section("deeper", vec![pair(text("key"), text("value after a blank line"))], Vec::new());

@@ -33,12 +33,12 @@ impl fmt::Display for CdnfError {
 impl std::error::Error for CdnfError {}
 
 /// A document: the elements before its first section, and its sections
-/// of one colon.
+/// of two colons, the first level.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     /// What comes before any section.
     pub elements: Vec<Element>,
-    /// Its sections of one colon, in order.
+    /// Its sections of the first level, in order.
     pub sections: Vec<Section>,
 }
 

@@ -1,0 +1,15 @@
+# A comment
+name: an example
+version: 1.2
+nested:
+  enabled: true
+  count: 3
+
+items:
+  - first
+  - second: paired
+  - "third"
+
+text: |
+  a block
+  of text

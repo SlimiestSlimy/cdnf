@@ -1,0 +1,10 @@
+{
+  "name": "cdnf",
+  "version": "0.1.1",
+  "tags": ["format", "text"],
+  "nested": {
+    "enabled": true,
+    "count": 3,
+    "nothing": null
+  }
+}

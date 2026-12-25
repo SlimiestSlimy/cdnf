@@ -1,0 +1,13 @@
+# A comment
+title = "an example"
+
+[owner]
+name = "someone"
+born = 1979-05-27T07:32:00Z
+
+[server]
+ports = [8000, 8001]
+enabled = true
+
+[[products]]
+name = "hammer"

@@ -1,19 +1,24 @@
 //! The writer ([`CdnfWriter`]): a document written as it is built, by a
 //! typestate builder -- each state offers only what may come next there,
 //! so whatever it writes parses back as it was built. No list without
-//! an item, no pair without text before its colon, no element after a
-//! section's subsections.
+//! an item, no pair without its two sides, no element after a section's
+//! subsections.
 //!
 //! A text is written plain where it reads back as it is, quoted where
 //! not; a list's items a dash a line, its last two
 //! dashes; everything on a pair's right but a text a step deeper.
 //!
+//! [`pair`](CdnfWriter::pair) takes the next two elements as its sides, any
+//! elements, and is done. A left that is no text has its colon start the
+//! next line.
+//!
 //! What takes a text can fail ([`CdnfError`]): a text that needs quotes
 //! and ends in a backslash can't be written, nor a section's name that is
-//! empty or of more than a line. So each returns a [`Result`], for `?`
-//! before the next call.
+//! empty or of more than a line. And what ends a list, where the colon
+//! after it would read as another's. So each returns a [`Result`], for
+//! `?` before the next call.
 
-use crate::tokens::COMMENT_MARK;
+use crate::tokens::{COMMENT_MARK, FIRST_SECTION_COLONS};
 use crate::CdnfError;
 use std::fmt::Display;
 
@@ -31,7 +36,7 @@ fn needs_quotes(text: &str) -> bool {
         (1..=2).contains(&(line.len() - after_dashes.len())) && (after_dashes.is_empty() || after_dashes.starts_with(char::is_whitespace))
     };
     let makes_a_pair = |line: &str| line.ends_with(':') || line.split(':').skip(1).any(|after_colon| after_colon.starts_with(char::is_whitespace));
-    text.starts_with('"') || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with(':') || starts_an_item(line) || makes_a_pair(line))
+    text.starts_with('"') || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with("::") || starts_an_item(line) || makes_a_pair(line))
 }
 
 /// What parts the next line from the last.
@@ -54,14 +59,19 @@ mod own {
         pub(super) text: String,
         /// What parts the next line from the last.
         pub(super) gap: Gap,
-        /// The colons of the section open: none before any.
+        /// The colons of the section open: one short of the first's before any.
         pub(super) colons: usize,
         /// The steps the line written last is in: a plain text's later
         /// lines follow it.
         pub(super) line_depth: usize,
+        /// Where the text was when a list last ended by its last item.
+        pub(super) list_ended_at: usize,
+        /// Where the colon after the last left that was a pair is.
+        pub(super) left_pair_colon: usize,
     }
 
     /// What kind of element opens.
+    #[derive(Clone, Copy)]
     pub enum ElementKind {
         /// A text.
         Text,
@@ -72,7 +82,7 @@ mod own {
     }
 
     /// A place an element is written in: a section's level, an item of a
-    /// list, or a pair's right. The last says what comes before a list
+    /// list, or a side of a pair. The last says what comes before a list
     /// there; an item, holding none, is never asked.
     pub trait ElementPlace {
         /// The state once the element is written.
@@ -82,11 +92,26 @@ mod own {
         fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize;
         /// The state once the element is written.
         fn after(self) -> Self::After;
+        /// Whether a list here ends without its last two dashes, the colon
+        /// after it having to end it.
+        fn list_awaits_a_colon(&self) -> bool {
+            false
+        }
     }
 
     /// A place a list may open in: any but a list's item, lists nesting
     /// through a pair's colon alone.
     pub trait HoldsLists: ElementPlace {}
+
+    /// A place a text or a pair may open in: any but the right of a left
+    /// that is a pair, which only a list ending there can make one.
+    pub trait HoldsTexts: ElementPlace {
+        /// The state once a pair's left here is written.
+        type PairRightHere;
+        /// The state once a pair's left, of kind `left` and `depth` steps
+        /// in, is written here.
+        fn pair_right_here(self, depth: usize, left: ElementKind) -> Self::PairRightHere;
+    }
 
     /// A state sections may open in, and the state it is in once one has.
     pub trait HoldsSections {
@@ -97,7 +122,7 @@ mod own {
     }
 }
 
-use own::{ElementKind, ElementPlace, HoldsLists, HoldsSections, Written};
+use own::{ElementKind, ElementPlace, HoldsLists, HoldsSections, HoldsTexts, Written};
 
 impl Written {
     /// A line started, `depth` steps in, after the gap due: a line's end
@@ -116,6 +141,20 @@ impl Written {
     /// `what` is wrong on the line being written.
     fn refusal(&self, what: String) -> CdnfError {
         CdnfError { line: self.text.lines().count().max(1), what }
+    }
+
+    /// The colon after a pair's `left`, on its line if a text, else
+    /// starting the next, `depth` steps in.
+    fn push_pair_colon(&mut self, left: ElementKind, depth: usize) {
+        if matches!(left, ElementKind::Text) {
+            self.text.push_str(" :");
+            return;
+        }
+        self.start_line(depth);
+        self.text.push(':');
+        if matches!(left, ElementKind::Pair) {
+            self.left_pair_colon = self.text.len();
+        }
     }
 
     /// `text`, plain -- its later lines as deep as its first -- or quoted:
@@ -167,6 +206,8 @@ pub struct EmptyList<Then> {
     depth: usize,
     /// Where its first item's dash is, once written.
     last_dash: usize,
+    /// Whether it ends with one dash, for a colon.
+    awaits_a_colon: bool,
     /// The state once it ends.
     then: Then,
 }
@@ -177,14 +218,39 @@ pub struct List<Then> {
     depth: usize,
     /// Where its last item's dash is: the last made two.
     last_dash: usize,
+    /// Whether it ends with one dash, for a colon.
+    awaits_a_colon: bool,
     /// The state once it ends.
     then: Then,
 }
 
-/// A pair's right: one element, then the pair is written.
-pub struct PairRight<Then> {
-    /// The steps the pair's line is in.
+/// A pair's left, in `Place`: one element.
+pub struct PairLeft<Place> {
+    /// The place the pair is in.
+    place: Place,
+    /// The steps the pair's first line is in, once written.
     depth: usize,
+    /// What its left is, once written.
+    left: ElementKind,
+}
+
+/// A pair's right: one element, its colon written as it opens.
+pub struct PairRight<Then> {
+    /// The steps the pair's first line is in.
+    depth: usize,
+    /// What its left is.
+    left: ElementKind,
+    /// The state once the pair is written.
+    then: Then,
+}
+
+/// The right of a pair that is another's left: a list, whose end alone
+/// lets the colon after it reach the pair.
+pub struct LeftPairRight<Then> {
+    /// The steps the pair's first line is in.
+    depth: usize,
+    /// What its left is.
+    left: ElementKind,
     /// The state once the pair is written.
     then: Then,
 }
@@ -192,7 +258,7 @@ pub struct PairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), gap: Gap::LineEnd, colons: 0, line_depth: 0 }, state: Document }
+        Self { written: Written { text: String::new(), gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
     }
 }
 
@@ -247,7 +313,7 @@ impl<Then> ElementPlace for EmptyList<Then> {
         self.depth
     }
     fn after(self) -> List<Then> {
-        List { depth: self.depth, last_dash: self.last_dash, then: self.then }
+        List { depth: self.depth, last_dash: self.last_dash, awaits_a_colon: self.awaits_a_colon, then: self.then }
     }
 }
 
@@ -262,9 +328,25 @@ impl<Then> ElementPlace for List<Then> {
     }
 }
 
+impl<Place: HoldsTexts> ElementPlace for PairLeft<Place> {
+    type After = Place::PairRightHere;
+    fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
+        self.left = kind;
+        self.depth = self.place.open(written, if matches!(kind, ElementKind::Text) { ElementKind::Pair } else { kind });
+        self.depth
+    }
+    fn after(self) -> Place::PairRightHere {
+        self.place.pair_right_here(self.depth, self.left)
+    }
+    fn list_awaits_a_colon(&self) -> bool {
+        true
+    }
+}
+
 impl<Then> ElementPlace for PairRight<Then> {
     type After = Then;
     fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
+        written.push_pair_colon(self.left, self.depth);
         match kind {
             ElementKind::Text => {
                 written.text.push(' ');
@@ -282,7 +364,18 @@ impl<Then> ElementPlace for PairRight<Then> {
     }
 }
 
-impl<Place: ElementPlace> CdnfWriter<Place> {
+impl<Then> ElementPlace for LeftPairRight<Then> {
+    type After = Then;
+    fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
+        written.push_pair_colon(self.left, self.depth);
+        self.depth + 1
+    }
+    fn after(self) -> Then {
+        self.then
+    }
+}
+
+impl<Place: HoldsTexts> CdnfWriter<Place> {
     /// A text, written plain or quoted as it needs: or refused, needing
     /// quotes and ending in a backslash.
     pub fn text(mut self, text: impl Display) -> Result<CdnfWriter<Place::After>, CdnfError> {
@@ -291,36 +384,100 @@ impl<Place: ElementPlace> CdnfWriter<Place> {
         Ok(CdnfWriter { written: self.written, state: self.state.after() })
     }
 
-    /// A pair, `left` before its colon: its right next. Or refused,
-    /// `left` needing quotes and ending in a backslash.
-    pub fn pair(mut self, left: impl Display) -> Result<CdnfWriter<PairRight<Place::After>>, CdnfError> {
-        let depth = self.state.open(&mut self.written, ElementKind::Pair);
-        self.written.push_text(&left.to_string())?;
-        self.written.text.push_str(" :");
-        Ok(CdnfWriter { written: self.written, state: PairRight { depth, then: self.state.after() } })
+    /// A pair: the next two elements its left and its right.
+    pub fn pair(self) -> CdnfWriter<PairLeft<Place>> {
+        CdnfWriter { written: self.written, state: PairLeft { place: self.state, depth: 0, left: ElementKind::Text } }
     }
+}
 
+/// The right of a pair whose left, of kind `left` and `depth` steps in, is
+/// written in `place`.
+fn pair_right_after<Place: ElementPlace>(place: Place, depth: usize, left: ElementKind) -> PairRight<Place::After> {
+    PairRight { depth, left, then: place.after() }
+}
+
+impl HoldsTexts for Document {
+    type PairRightHere = PairRight<Self>;
+    fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<Self> {
+        pair_right_after(self, depth, left)
+    }
+}
+
+impl<Parent> HoldsTexts for SectionElements<Parent> {
+    type PairRightHere = PairRight<Self>;
+    fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<Self> {
+        pair_right_after(self, depth, left)
+    }
+}
+
+impl<Then> HoldsTexts for EmptyList<Then> {
+    type PairRightHere = PairRight<List<Then>>;
+    fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<List<Then>> {
+        pair_right_after(self, depth, left)
+    }
+}
+
+impl<Then> HoldsTexts for List<Then> {
+    type PairRightHere = PairRight<Self>;
+    fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<Self> {
+        pair_right_after(self, depth, left)
+    }
+}
+
+impl<Then> HoldsTexts for PairRight<Then> {
+    type PairRightHere = PairRight<Then>;
+    fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<Then> {
+        pair_right_after(self, depth, left)
+    }
+}
+
+impl<Place: HoldsTexts> HoldsTexts for PairLeft<Place> {
+    type PairRightHere = LeftPairRight<Place::PairRightHere>;
+    fn pair_right_here(mut self, depth: usize, left: ElementKind) -> LeftPairRight<Place::PairRightHere> {
+        self.left = ElementKind::Pair;
+        LeftPairRight { depth, left, then: self.after() }
+    }
 }
 
 impl HoldsLists for Document {}
 
 impl<Parent> HoldsLists for SectionElements<Parent> {}
 
+impl<Place: HoldsLists + HoldsTexts> HoldsLists for PairLeft<Place> {}
+
 impl<Then> HoldsLists for PairRight<Then> {}
+
+impl<Then> HoldsLists for LeftPairRight<Then> {}
 
 impl<Place: HoldsLists> CdnfWriter<Place> {
     /// A list: its first item next.
     pub fn list(mut self) -> CdnfWriter<EmptyList<Place::After>> {
         let depth = self.state.open(&mut self.written, ElementKind::List);
-        CdnfWriter { written: self.written, state: EmptyList { depth, last_dash: 0, then: self.state.after() } }
+        let awaits_a_colon = self.state.list_awaits_a_colon();
+        CdnfWriter { written: self.written, state: EmptyList { depth, last_dash: 0, awaits_a_colon, then: self.state.after() } }
     }
 }
 
 impl<Then> CdnfWriter<List<Then>> {
-    /// The list ended: its last item's dash made two.
-    pub fn end_list(mut self) -> CdnfWriter<Then> {
-        self.written.text.insert(self.state.last_dash, '-');
-        CdnfWriter { written: self.written, state: self.state.then }
+    /// The list ended: its last item's dash made two, on a pair's left
+    /// left one. Or refused, the format having no way to write it: a
+    /// list on a left ending in a list, whose pair the colon would pair
+    /// instead; or any other ending on a left that is a pair, whose colon
+    /// the two dashes would send past it.
+    pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
+        let written = &mut self.written;
+        if self.state.awaits_a_colon {
+            if written.list_ended_at == written.text.len() {
+                return Err(written.refusal("a list on a pair's left can't end in another list".to_string()));
+            }
+        } else {
+            if written.left_pair_colon > self.state.last_dash {
+                return Err(written.refusal("a list can't end on an item holding a pair whose left is a pair: another item must follow".to_string()));
+            }
+            written.text.insert(self.state.last_dash, '-');
+            written.list_ended_at = written.text.len();
+        }
+        Ok(CdnfWriter { written: self.written, state: self.state.then })
     }
 }
 
