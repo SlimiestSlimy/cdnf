@@ -1,7 +1,7 @@
-//! The Colon Dash and Newline Format: natural text a program reads too
-//! -- its rules, written in it: `cdnf.cdnf`, at this crate's root. A text
-//! read ([`parse`]); a document written as it is built
-//! ([`writer::CdnfWriter`]).
+//! The Colon Dash and Newline Format: a parseable plain text format for
+//! hand writing and machine read/write files -- its rules, written
+//! in it: `cdnf.cdnf`, at this crate's root. A text read ([`parse`]); a
+//! document written as it is built ([`writer::CdnfWriter`]).
 
 // Every item is documented, private ones included; `cargo clippy`
 // checks the private ones.

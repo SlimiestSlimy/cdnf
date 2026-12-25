@@ -61,9 +61,9 @@ mod own {
     pub struct Written {
         /// The text.
         pub(super) text: String,
-        /// Whether the next text is the left of a pair in an item or on a right:
-        /// over several lines, its last would read as a pair of its own.
-        pub(super) left_in_another: bool,
+        /// Whether the next text is a pair's left: over several lines, its last
+        /// would read as a pair of its own.
+        pub(super) on_a_left: bool,
         /// Whether the next text is a pair's right, on its colon's line.
         pub(super) after_a_colon: bool,
         /// What parts the next line from the last.
@@ -170,7 +170,7 @@ impl Written {
     /// or refused, needing quotes and ending in a backslash, which would
     /// escape the closing one.
     fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
-        let over_lines = std::mem::take(&mut self.left_in_another) && text.contains('\n');
+        let over_lines = std::mem::take(&mut self.on_a_left) && text.contains('\n');
         let on_a_right = std::mem::take(&mut self.after_a_colon);
         if !needs_quotes(text, on_a_right) && !over_lines {
             self.text.push_str(&text.replace('\n', &format!("\n{}", INDENTATION.repeat(self.line_depth))));
@@ -269,7 +269,7 @@ pub struct LeftPairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), left_in_another: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
+        Self { written: Written { text: String::new(), on_a_left: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
     }
 }
 
@@ -319,9 +319,8 @@ fn open_item(written: &mut Written, depth: usize) -> usize {
 
 impl<Then> ElementPlace for EmptyList<Then> {
     type After = List<Then>;
-    fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
+    fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
         self.last_dash = open_item(written, self.depth);
-        written.left_in_another = matches!(kind, ElementKind::Pair);
         self.depth
     }
     fn after(self) -> List<Then> {
@@ -331,9 +330,8 @@ impl<Then> ElementPlace for EmptyList<Then> {
 
 impl<Then> ElementPlace for List<Then> {
     type After = Self;
-    fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
+    fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
         self.last_dash = open_item(written, self.depth);
-        written.left_in_another = matches!(kind, ElementKind::Pair);
         self.depth
     }
     fn after(self) -> Self {
@@ -346,6 +344,7 @@ impl<Place: HoldsTexts> ElementPlace for PairLeft<Place> {
     fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
         self.left = kind;
         self.depth = self.place.open(written, if matches!(kind, ElementKind::Text) { ElementKind::Pair } else { kind });
+        written.on_a_left = matches!(kind, ElementKind::Text);
         self.depth
     }
     fn after(self) -> Place::PairRightHere {
@@ -367,7 +366,6 @@ impl<Then> ElementPlace for PairRight<Then> {
                 self.depth
             }
             ElementKind::Pair => {
-                written.left_in_another = true;
                 written.start_line(self.depth + 1);
                 self.depth + 1
             }
@@ -537,6 +535,10 @@ impl<State: HoldsSections> CdnfWriter<State> {
         self.written.text.push_str(&colons);
         if name.is_empty() || name.contains('\n') {
             return Err(self.written.refusal(format!("`{name}`: a section's name is one line, and not empty")));
+        }
+        // A colon at the name's start would count as one of the header's.
+        if name.starts_with(':') {
+            self.written.text.push(' ');
         }
         self.written.push_text(&name)?;
         self.written.text.push_str(&colons);

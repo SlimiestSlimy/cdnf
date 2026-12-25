@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2024"
 license = "Unlicense OR MIT"
 repository = "https://github.com/SlimiestSlimy/cdnf"
-description = "The Colon Dash and Newline Format: natural text a program reads too, read and written"
+description = "The Colon Dash and Newline Format: a parseable plain text format for hand writing and machine read/write files"
 
 [profile.release]
 debug = "line-tables-only"

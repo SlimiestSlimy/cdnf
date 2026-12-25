@@ -3,44 +3,45 @@ The rules of CDNF, written in CDNF: This file parses as valid cdnf.
 
 ::cdnf::
 
-The Colon Dash and Newline Format is a natural text format designed to be computer parseable too.
-A plain message is already a document, and its few marks are the
-ones people write by hand anyway, colons, dashes and new lines.
+The Colon Dash and Newline Format is a parseable plain text format for writing by hand and for files
+that programs read and write. Its few marks are the ones people write by hand anyway, colons, dashes
+and new lines.
 
-Quotes are a last resort. Every rule here is made so that natural text
-needs as few of them as possible.
+It is not a drop in replacement for any other format, and prose is not guaranteed to parse, or to parse
+the way it was meant.
+
+Everything after the comment mark is ignored, up to the line's end. A # is plain text.
+
+the comment mark : "<:->"
 
 
 :::elements:::
 
-There are 3 types of elements on cdnf files:
+There are 3 types of elements, and no data types other than text:
 - a text body
 - a pair : what comes before a colon, and the element after it
-- a list : items, each started by one or two dashes at the beginning of a line
+- a list : items, each started by a dash at the beginning of a line
 
-CDNF has no data types other than text, and sections and elements are purely structural.
+A blank line is the explicit end of an element. Without one, an element also ends where another one
+clearly starts.
+
+Only colons and dashes reach over blank lines:
+- a pair with nothing after its colon waits for its right, so an empty right is typed as ""
+- a list goes on with its next item
+- a pair's colon starting a line pairs the element above it
+
+Elements can nest 1000 levels deep at the most, anything deeper is a parse error.
 
 
 ::::text bodies::::
 
-A text body runs on until a blank line, or until a pair or a list item starts.
-One newline inside a text body is part of it, so this body is
-three lines.
+A text body runs on until a blank line, a list item, a line that is a pair, a line starting with
+a pair's colon, or a section header.
 
+this text body
+is two lines <:-> parses to "this text body\nis two lines"
 
-:::::plain text body examples:::::
-
-An ASCII table can also be written directly as a text body. Since its
-lines begin with a pipe rather than a dash or a colon, CDNF treats the
-whole table as an ordinary text element.
-
-| name    | age | city   |
-|---------|-----|--------|
-| alice   | 25  | tokyo  |
-| bob     | 39  | LA     |
-| charlie | 19  | Paris  |
-
-Times, links, paths, colors, negative numbers and headings are all plain text:
+These are all plain text:
 - a time : 12:54
 - a link : https://example.com
 - a path : C:\Windows\System32\
@@ -49,265 +50,139 @@ Times, links, paths, colors, negative numbers and headings are all plain text:
 - a heading : # Title
 
 
-:::::quoted text bodies:::::
+::::quoted text bodies::::
 
-Where an element starts, a quote opens a quoted text body, running to the
-next quote, when only a colon that makes a pair, a comment or the line's end
-comes after that one. Everything between is kept as written, colons, dashes,
-comment marks and blank lines too. A backslash before a quote escapes it.
+Where an element starts, a quote opens a quoted text body if only a pair's colon, a comment or the line's end
+comes after the very next quote. Everything between the two is kept as written, and text on the line below
+is a new element.
 
 a quoted text body : "colons : and - dashes <:-> stay
 as they are,
 
-blank lines too, and \"quotes\" are kept by being escaped.
-A backslash followed by anything but a quote is just a backslash, like C:\Windows\.
-To keep a backslash right before a quote, write two, like \\" this.
-A quoted text can't end in a backslash, so this one ends in a dot."
+blank lines too, and a backslash escapes \"quotes\".
+Any other backslash is just a backslash, like C:\Windows\.
+To keep one right before a quote, write two, like \\" this."
 
-A writer refuses a text that has to be quoted and ends in a backslash.
+A text that needs quotes can't end in a backslash, a writer refuses it.
 
-an empty text : ""
+Any other quote is plain text, and what follows it is read by the usual rules.
 
-"a quoted left: with a colon" : "and a quoted right"
+he said "hi" : its right <:-> parses to ("he said \"hi\"", "its right")
 
-"a quoted text" <:-> with a comment after it
+"Listen: we go now," he said. <:-> parses to ("\"Listen", "we go now,\" he said.")
 
-- "a quoted item"
-- "a quoted left in an item" : its right
+Watch out for a closing quote left out, the text runs on to the next quote if that one could close it.
 
-Outside quotes, a quote is plain text, like "this" in the middle of a text body.
-
-he said "hi" : a quote in the left of a pair is plain text too
-
-A quote starting a later line of a text body
-"is plain text" as well.
-
-Anything else after the closing quote, and it was all plain text, the quotes with it, as prose needs.
-
-"I agree with you," replied the stranger, "we are unfashioned creatures." <:-> parses to this whole line
-
-"a":b <:-> parses to the single text "\"a\":b"
-
-A quotation ending right at its line's end stands alone too, so a text body starting with one is quoted whole.
-
-"\"I have been making the tour of the park,\"
-he replied, \"as I generally do every year\""
-
-
-:::::when to quote:::::
+note: "fine
+screen: 27" <:-> parses to ("note", "fine\nscreen: 27")
 
 Only a text that would otherwise read as something else needs quotes, one that:
-- holds a colon that would make a pair
-- starts a line with one or two dashes and a space, or is a line of just those
-- starts a line with two colons or more
-- holds a comment mark
-- starts with a quote that would open a quoted text
-- has spaces at its start or end, or empty lines inside
 - is empty
+- holds a comment mark or a colon that would make a pair
+- starts with a quote that would open a quoted text
+- has a line starting like a list item or a section header
+- has an empty line inside, or a line with spaces at its start or end
 
 
 ::::pairs::::
 
 A colon makes a pair when spaces or a newline follow it, and it is one of these three:
-- the first one on its line
+- the first such colon on its line
 - the last thing on its line, where the pair's right comes below
 - right after a quoted text body
 
-Every other colon is plain text.
-
-One starting a line pairs the element before it, whatever element that is.
-The pair is of what came before it and the next element after it, whatever element that is.
-A colon followed by anything else is just text, like the ones in 12:54, http://example.com or C:\Windows\System32.
-
-A pair's right is an empty text if no text body or list comes after its colon, as at the end of a document
-or right before a section header, the same as an item with no element.
-
-:) starting a line is just text too.
-
-a pair : its right
-
-a pair of a pair :
-left : right <:-> parses to ("a pair of a pair", ("left", "right"))
-
-a time : 12:54 <:-> parses to ("a time", "12:54")
-
-name:value <:-> parses to the single text "name:value"
-
-a right starting with a colon : :right
-
-two colons in a row:: right <:-> parses to ("two colons in a row:", "right")
-
-natural text: works <:-> parses to ("natural text", "works")
+Every other colon is plain text, like the ones in 12:54, name:value or :) at a line's start.
 
 title: Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
-
-12:52:07 failed: error -48: no more memory <:-> parses to ("12:52:07 failed", "error -48: no more memory")
 
 server: ports:
 - 80
 - 443 <:-> parses to ("server", ("ports", ["80", "443"]))
 
-step: "wait": 5 seconds <:-> parses to ("step", ("wait", "5 seconds")), quotes nest pairs on one line
-
-Watch out for a right that starts with a quote of its own, it's quoted whole to stay one text.
+Watch out for a right that starts with a quoted text and a colon, it is a pair too.
 
 error: "foo.txt": no such file <:-> parses to ("error", ("foo.txt", "no such file"))
 
-error: "\"foo.txt\": no such file" <:-> parses to ("error", "\"foo.txt\": no such file")
+The right is the next element, whatever it is and however far below. It is only empty by itself at the
+end of a document, before a section header, or before a line starting with a pair's colon.
 
-A right ending in a colon is quoted too, or it would pair with what comes below.
+shopping:
 
-mood: "happy :smile:" <:-> parses to ("mood", "happy :smile:")
+- milk
+- bread <:-> parses to ("shopping", ["milk", "bread"])
 
-a pair of a list :
-- the list's first item
-- its last item
+phone: ""
+mail: none <:-> parses to two pairs, ("phone", "") and ("mail", "none")
 
-The right part of a pair can start after any number of spaces or newlines as follows.
+A pair has one right, so several pairs under one are a list.
+
+server:
+- host: here
+- port: 80 <:-> parses to ("server", [("host", "here"), ("port", "80")])
+
+A line that is a pair always starts a new element, whatever is above it.
+
+my ship is old
+name: Rusty <:-> parses to the text "my ship is old" and the pair ("name", "Rusty")
+
+
+:::::a colon starting a line:::::
+
+: this right has nothing above it to pair, so its left is an empty text
+
+It pairs the element above it, whatever that is. That's also how a left takes several lines without quotes.
 
 a left over
-two lines : and a right over
-        three lines
-    of any indentation
+two lines
+: its right <:-> parses to ("a left over\ntwo lines", "its right")
 
-left of a very long pair:
+left : right
+: another right <:-> parses to (("left", "right"), "another right")
 
-
-
-right of a very long pair
-
-
-
-A text body on the right of a pair goes on over the next lines, until a blank line or a line that is a pair itself.
-That line starts a new pair.
-
-name: Bob
-note: a long text that
-goes on here
-age: 12 <:-> parses to three pairs, ("name", "Bob"), ("note", "a long text that\ngoes on here") and ("age", "12")
-
-A line ending in its pair's colon still takes the next line as its right.
-
-one:
-two:
-three <:-> parses to ("one", ("two", "three"))
-
-So a text with a colon in a later line is quoted, or that line reads as a pair.
-
-a long text: "with a second
-line: all one text" <:-> parses to ("a long text", "with a second\nline: all one text")
-
-A text body before the first colon goes on over any lines, as the one of a left over two lines does above.
-
-A quote starting a later line is still plain text, so a left that needs quotes goes after a blank line or a dash.
-
-
-:::::a colon with nothing before it:::::
-
-: a right, its left an empty text, the same as a pair's right with nothing after its colon
+- red
+- green
+: both: colors <:-> parses to (["red", "green"], "both: colors")
 
 
 ::::lists::::
 
-A list item is a line of any spaces, exactly one or two dashes, at least one space, and an element
-starting on that same line, any element but a section header.
-The list goes on while more items follow. Empty lines are valid between list items.
-
-An item's element always starts on its dash's line, so lists nest only through a pair's colon.
-
-One or two dashes with no element on their line are an item holding an empty text.
+A list item is a line of any spaces, one or two dashes, at least one space, and a text body or a pair.
+With no element on that line the item is an empty text, a dash never takes what is below it.
 
 - one
 -
 - three <:-> parses to ["one", "", "three"]
 
+Any other dash is plain text, like the ones in -5, --flag, --- or after a colon.
 
-:::::dashes:::::
+left: - right <:-> parses to ("left", "- right")
 
-Any other dashes at a line's start are just text, so these lines are one plain text body:
--5 degrees
---no space after the dashes
---- three dashes and a space
-
-A dash anywhere but at a line's start is plain text, even right after a colon.
-
-leftside: - rightside <:-> parses as ("leftside", "- rightside")
-
-- - an item whose text starts with a dash <:-> parses as ["- an item whose text starts with a dash"]
-
-
-:::::ending lists:::::
-
-A list ends when any element other than a list item follows it.
-
-A line right after an item's text, with no dashes, is more of that text, not a new element:
-- an item whose text
-runs on two lines
-
-Unless that line is a pair, which ends the list, and all lists around it.
+Blank lines between items are fine. A list ends at the first element that is not an item, but a line of
+plain text right below an item's unquoted text is still that text.
 
 likes:
 - trains
+
 - maps
-age: 12 <:-> parses to two pairs, ("likes", ["trains", "maps"]) and ("age", "12")
+  of any size
+age: 12 <:-> parses to two pairs, ("likes", ["trains", "maps\nof any size"]) and ("age", "12")
 
-Two dashes are only for a list nested in another, everything else works without them. They mark the nested
-list's last item when something of the outer list follows, an item or a colon, as nothing else tells
-which of the two lists goes on. A nested list with nothing after it needs none.
+Indentation means nothing, so lists nest only through a pair's colon, which takes all the items after it.
+Two dashes mark a list's last item, what follows then belongs to whatever holds that list.
 
-everything at once :
-- one
-- two : paired
+- Bob:
+    - age: 12
+    -- job: cook
+- Ann:
+    - age: 9 <:-> parses to [("Bob", [("age", "12"), ("job", "cook")]), ("Ann", [("age", "9")])]
 
-- three
-  on two lines
-- nested :
-    - inner one
-    -- inner two
-- back in the outer list
--       spaced out       :       xd
-- two deep :
-    -- one deep :
-        - c1
-        -- c2
-- back after two lists ended at once
--- nested again :
-    -- inner three
+With one dash before job, Ann would be an item of Bob's list. And a pair with no dash is only part
+of the item above it if that one still waits for its right.
 
-after the list
+- name: Ann
+  age: 3 <:-> parses to the list [("name", "Ann")] and the pair ("age", "3")
 
-nesting :
-- an item
-- an item holding a list :
-    - an inner item
-    -- the inner list's last item
-- back in the outer list
--- two lists ending at once :
-    - the inner list's one item
-
-
-:::::a list on the left of a pair:::::
-
-A colon followed by a space or a line end, starting a line after a list, makes a pair of what comes
-before it, and ends a list that was still going on. Any newlines may come before it.
-
-- red
-- green
-: both colors <:-> parses to (["red", "green"], "both colors")
-
-- red
-- green
-:
-both colors, the right on its own line, as any pair's may be
-
-Indentation still means nothing, so the colon is told where to go by the dashes alone. A list that had
-not ended is the one paired, and a list ended by its two dashes lets the colon pass, on to what holds it.
-
-- first item
-- a key :
-    - inner one
-    - inner two
-: the inner list's right <:-> parses to ["first item", ("a key", (["inner one", "inner two"], "the inner list's right"))]
+A colon starting a line follows the two dashes too.
 
 a key :
 - inner one
@@ -319,144 +194,60 @@ a key :
 -- inner two
 : the pair's right <:-> parses to (("a key", ["inner one", "inner two"]), "the pair's right")
 
-The colon passes every list ended by its two dashes at once.
+With no list around it, an item after its two dashes starts a new list. With nothing holding it, a colon
+pairs the list itself.
 
-- a :
-    -- b :
-        -- c
-: right of the pair of a <:-> parses to [(("a", [("b", ["c"])]), "right of the pair of a")]
-
-A section never pairs, so a colon that passes the last list in sight pairs that list.
-
-- x
--- y
-: right of the list <:-> parses to (["x", "y"], "right of the list")
-
-A colon starting a line is the first one on it, so any other after it is text.
-
-- red
-- green
-: both: colors <:-> parses to (["red", "green"], "both: colors")
-
-Only the last item is paired by a colon on its own line.
-
-- red
-- green : one color <:-> parses to ["red", ("green", "one color")]
-
-The same goes for a text or a pair before a colon starting a line, with any newlines between.
-
-a term
-: its definition <:-> parses to ("a term", "its definition")
-
-left : right
-: another right <:-> parses to (("left", "right"), "another right")
-
-
-::::nesting::::
-
-Elements can nest 1000 levels deep at the most, anything deeper is a parse error.
+everything at once :
+- one
+- two : paired
+- three
+  on two lines
+-       spaced out       :       xd
+- two deep :
+    -- one deep :
+        - c1
+        -- c2
+- back after two lists ended at once
 
 
 :::sections:::
 
-::::headers::::
+A section header is a line of two or more colons, a text body of one line, and the same number of colons
+again. The text can be quoted but not empty, no spaces come before the header, and only a comment comes after it.
 
-A line of two or more colons, a non empty text body without newlines, and the same number of colons again is a section header.
-The colons start the line, no spaces can come before them, and nothing but a comment can come after the last ones.
-
-What's between the colons is a text body like any other, under the same rules : "::12:54::"
-
-A line that starts with two or more colons and is not a section header is a parse error.
+A line starting with two or more colons is just text when no two or more colons end a word after them,
+like ::1 localhost or ::std::vec. When they do and it is not a section header, it is a parse error.
 
 
-:::::"a quoted header: with a colon":::::  <:-> and a comment after it
+::::"a quoted header: with a colon"::::  <:-> and a comment after it
 
-A section can hold anything a document can.
+The first section is always level 1, of two colons, and each level deeper has one colon more.
+Skipping a level is a parse error.
 
-
-:::::12:54:::::
-
-
-:::::        a spaced out name        :::::
-
-A section's header example in a pair : "::example section header ::"
-
-A header's name can be a quoted text body, when it needs one : ":::\"a header: with a colon\":::"
-
-
-::::levels::::
-
-Sections can be recursively nested by using more colons. However only the necessary amount of colons may be used, example:
-"
-::first level::
-::::third level???::::
-"
-is invalid because we lacked the level 2 header to reach level 3.
-
-The first section of any document is always level 1, of two colons: "::this is a level 1 header example::"
-
-Headers start at two colons so that one colon starting a line can only ever be a pair's, or text.
-
-
-::::scope::::
-
-Sections are greedy, anything after a section header is considered to be under that section.
-
-A header closes all previous sections with equal or deeper level of nesting.
-
-The elements before any section are the document's own and don't form part of any section.
+A section holds everything up to the next header of its own level or one above it.
+The elements before any section are the document's own.
 
 
 :::spacing and comments:::
 
-::::spacing::::
-
-What counts as a space, a newline or an empty line is whatever a reader sees as one.
-Tabs and any other blank characters are spaces, a carriage return before a newline is
-part of that newline, and the invisible byte order mark some editors put at a file's start is nothing.
-
-        Spaces at a text body line's start and end mean nothing, so a text body may be
+        Spaces at a line's start and end mean nothing, so a text body may be
         indented however it reads best.
 
-Spaces around a dash or a colon mean nothing. Indentation is for human reader clarity alone.
+Tabs and any other blank characters are spaces, and any run of empty lines is one blank line.
+Around a colon or after a dash, many spaces are the same as one	:	so tabs work too
 
-a pair of tabs	:	its right
+A carriage return before a newline is part of it outside quotes, and a byte order mark at a file's start is nothing.
 
-Any run of empty lines, including lines of only spaces, is equivalent to 2 newlines.
+A comment can start anywhere outside quotes. It is treated as non existent, and so is a line holding only
+a comment.
 
-
-::::comments::::
-
-the comment mark : "<:->"
-
-A comment mark opens a comment anywhere outside a quoted text, running to its line's end, it means
-nothing and is ignored. <:-> like this one
-
-Comments are treated as non existent, so a text glued to the mark simply ends there.
-
-this is a text<:->and this is a comment
-
-A hash is plain text, so colors and markdown headings need no quotes.
-
-A colon before a comment is a colon at its line's end, so it still makes a pair,
-its element starting on the next line.
-
-items: <:-> the list below
-- an item
-- another item
-
-items:<:-> the same pair, the mark glued to the colon
+items:<:-> this colon is still the last thing on its line
 - an item
 
-A line holding only a comment is not considered a blank line or existent at all.
-<:-> so this text body
-goes on through it.
+this text body
+<:-> does not stop here
+goes on <:-> parses to "this text body\ngoes on"
 
 
-::a second section of the first level::
-
-Sections of the same level can follow one another.
-
-
-::a last one, its elements a list::
+::a last section, its elements a list::
 - the last item

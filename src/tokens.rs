@@ -24,9 +24,14 @@ fn starts_with_pair_colon(rest: &str, paired: bool) -> bool {
     rest.strip_prefix(':').is_some_and(|after| ends_a_word(after) && (!paired || at_line_end(after)))
 }
 
+/// `text` past the spaces it starts with, a line's end being none.
+fn past_spaces(text: &str) -> &str {
+    text.trim_start_matches(|character: char| character.is_whitespace() && character != '\n')
+}
+
 /// Whether a line ends where `after` starts, spaces and a comment let go.
 fn at_line_end(after: &str) -> bool {
-    let after = after.trim_start_matches(|character: char| character.is_whitespace() && character != '\n');
+    let after = past_spaces(after);
     after.is_empty() || after.starts_with('\n') || after.starts_with(COMMENT_MARK)
 }
 
@@ -45,8 +50,7 @@ pub(crate) enum Token {
     Dash,
     /// Two dashes at a line's start: a list's last item opens.
     LastDash,
-    /// A colon that makes a pair: at a line's start only after a list,
-    /// which the parser sees to.
+    /// A colon that makes a pair.
     Colon,
     /// Text on one line between two marks, its ends' spaces let go.
     Text(String),
@@ -78,27 +82,16 @@ pub(crate) fn tokens(text: &str) -> Result<Vec<Located>, CdnfError> {
     Ok(tokenizer.tokens)
 }
 
-/// A line that is a pair starts a new element after a pair or a list item,
-/// so the line end before it is made a blank line. Any other line goes on
-/// with the text above.
+/// A line that is a pair starts a new element, so the line end before it is
+/// made a blank line. Any other line goes on with the text above.
 fn part_pairs(tokens: &mut [Located]) {
-    let mut after_an_element = false;
-    let mut line_end: Option<usize> = None;
     let mut at = 0;
     while at < tokens.len() {
         let end = at + tokens[at..].iter().take_while(|located| !matches!(located.token, Token::LineEnd | Token::BlankLine)).count();
         let is_a_pair = tokens[at..end].iter().any(|located| located.token == Token::Colon);
-        match tokens[at..end].first().map(|located| &located.token) {
-            Some(Token::Text(_) | Token::Quoted(_)) => {
-                if let (true, true, Some(line_end)) = (is_a_pair, after_an_element, line_end) {
-                    tokens[line_end].token = Token::BlankLine;
-                }
-                after_an_element |= is_a_pair;
-            }
-            first => after_an_element = matches!(first, Some(Token::Dash | Token::LastDash)),
+        if at > 0 && is_a_pair && matches!(tokens[at].token, Token::Text(_) | Token::Quoted(_)) {
+            tokens[at - 1].token = Token::BlankLine;
         }
-        line_end = (end < tokens.len() && tokens[end].token == Token::LineEnd).then_some(end);
-        after_an_element &= line_end.is_some();
         at = end + 1;
     }
 }
@@ -141,7 +134,7 @@ impl Tokenizer<'_> {
     /// Past the spaces up to the next mark or the line's end.
     fn skip_spaces(&mut self) {
         let rest = &self.text[self.at..];
-        self.at += rest.len() - rest.trim_start_matches(|character: char| character.is_whitespace() && character != '\n').len();
+        self.at += rest.len() - past_spaces(rest).len();
     }
 
     /// Whether a comment starts here.
@@ -177,7 +170,7 @@ impl Tokenizer<'_> {
         while bytes.get(closing)? != &b'"' {
             closing += if bytes[closing] == b'\\' && bytes.get(closing + 1) == Some(&b'"') { 2 } else { 1 };
         }
-        Some(self.text[closing + 1..].trim_start_matches(|character: char| character.is_whitespace() && character != '\n'))
+        Some(past_spaces(&self.text[closing + 1..]))
     }
 
     /// Whether the quote here opens a quoted text: it closes, and a word
@@ -192,18 +185,40 @@ impl Tokenizer<'_> {
         self.after_closing_quote().is_some_and(|after| after.starts_with(':') && ends_a_word(after.trim_start_matches(':')))
     }
 
-    /// How many dashes open an item here: 1 or 2, a space or the line's
-    /// end after them; else 0, and they are text.
+    /// Whether the colons here, the first of their line, open a section's
+    /// name: two or more, and as many or not, two or more close one on the
+    /// line. Else they are text.
+    fn opens_a_section(&self) -> bool {
+        let colons = self.run_of(b':');
+        let rest = past_spaces(&self.text[self.at + colons..]);
+        let line = rest.split('\n').next().unwrap_or(rest);
+        let line = &line[..line.find(COMMENT_MARK).unwrap_or(line.len())];
+        let closes = line.split(char::is_whitespace).any(|word| word.trim_end_matches(':').len() + FIRST_SECTION_COLONS <= word.len());
+        let quoted = Self { text: rest, at: 0, line: 1, paired: false, tokens: Vec::new() };
+        colons >= FIRST_SECTION_COLONS && (closes || rest.starts_with('"') && quoted.at_quoted_name())
+    }
+
+    /// How many dashes open an item here: 1 or 2, a word ending there;
+    /// else 0, and they are text.
     fn item_dashes(&self) -> usize {
         let dashes = self.run_of(b'-');
         let after = &self.text[self.at + dashes..];
-        if (1..=2).contains(&dashes) && (after.is_empty() || after.starts_with(char::is_whitespace)) { dashes } else { 0 }
+        if (1..=2).contains(&dashes) && ends_a_word(after) { dashes } else { 0 }
     }
 
     /// Whether an element may start here: a quote opens a quoted text
     /// only there -- at the text's start, or after a blank line, a
-    /// section's line, a dash or a colon, line ends between let be.
+    /// section's line, a dash or a colon, line ends between let be, on the
+    /// line after a quoted text, or as the left of a line that is a pair.
     fn element_may_start(&self) -> bool {
+        let mut before = self.tokens.iter().rev().map(|located| &located.token);
+        if before.next() == Some(&Token::LineEnd) {
+            let on_one_line = |after: &str| !self.text[self.at..self.text.len() - after.len()].contains('\n');
+            let pairs = || self.after_closing_quote().is_some_and(|after| starts_with_pair_colon(after, false) && on_one_line(after));
+            if matches!(before.next(), Some(Token::Quoted(_))) || pairs() {
+                return true;
+            }
+        }
         let last_mark = self.tokens.iter().rev().map(|located| &located.token).find(|&token| *token != Token::LineEnd);
         matches!(last_mark, None | Some(Token::BlankLine | Token::SectionHeader { .. } | Token::Dash | Token::LastDash | Token::Colon))
     }
@@ -246,7 +261,7 @@ impl Tokenizer<'_> {
     /// first, or two, if it starts with them.
     fn read_line(&mut self, indented: bool) -> Result<(), CdnfError> {
         self.paired = false;
-        let opens_a_section = self.run_of(b':') >= FIRST_SECTION_COLONS;
+        let opens_a_section = self.opens_a_section();
         match self.item_dashes() {
             _ if opens_a_section && indented => return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons"),
             _ if opens_a_section => self.section_header()?,
@@ -258,7 +273,14 @@ impl Tokenizer<'_> {
                 self.push(Token::LastDash);
                 self.at += 2;
             }
-            _ => {}
+            _ => {
+                let colons = self.run_of(b':');
+                if colons >= FIRST_SECTION_COLONS {
+                    self.at += colons;
+                    let run = self.text_run();
+                    self.push(Token::Text(format!("{}{run}", ":".repeat(colons))));
+                }
+            }
         }
         loop {
             self.skip_spaces();

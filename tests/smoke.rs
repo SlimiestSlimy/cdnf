@@ -36,6 +36,12 @@ fn the_rules_file_reads() {
     cdnf::parse(include_str!("../cdnf.cdnf")).expect("the rules read");
 }
 
+/// `README.md` is the rules file in a code block, nothing else.
+#[test]
+fn the_readme_is_the_rules_file() {
+    assert_eq!(include_str!("../README.md"), format!("```text\n{}```\n", include_str!("../cdnf.cdnf")));
+}
+
 /// Every file of `smokepass/` reads: prose, and others' formats, which
 /// read as text and pairs.
 #[test]
@@ -123,7 +129,10 @@ fn lines_of_pairs_are_a_pair_each() {
     assert_eq!(elements("a:\nb: c\n"), [pair(text("a"), pair(text("b"), text("c")))]);
     assert_eq!(elements("a: b\nc\nd: e\n"), [pair(text("a"), text("b\nc")), pair(text("d"), text("e"))]);
     assert_eq!(elements("a:\nb\nc: d\n"), [pair(text("a"), text("b")), pair(text("c"), text("d"))]);
-    assert_eq!(elements("a\nb: c\nd\n"), [pair(text("a\nb"), text("c\nd"))]);
+    assert_eq!(elements("a\nb: c\nd\n"), [text("a"), pair(text("b"), text("c\nd"))]);
+    assert_eq!(elements("a\nb\nc:\n- d\n"), [text("a\nb"), pair(text("c"), list(vec![text("d")]))]);
+    assert_eq!(elements("a\nb\n: c\n"), [pair(text("a\nb"), text("c"))]);
+    assert_eq!(elements("\"a\nb\": c\n"), [pair(text("a\nb"), text("c"))]);
     assert_eq!(elements("a:\n- b\n- c\nd\ne: f\n"), [pair(text("a"), list(vec![text("b"), text("c\nd")])), pair(text("e"), text("f"))]);
     assert_eq!(elements("a: b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
     assert_eq!(elements("- a: b\n- c: d\n"), [list(vec![pair(text("a"), text("b")), pair(text("c"), text("d"))])]);
@@ -163,10 +172,60 @@ fn a_line_pairs_once_and_at_its_end() {
     assert_eq!(elements("a: \"b\":\nc\n"), [pair(text("a"), pair(text("b"), text("c")))]);
 }
 
-/// A left over several lines in an item is quoted, or its last line would
-/// end the list.
+/// What the reviewers of the rules found: a pair after a line starting with
+/// a colon, quoted lefts on neighboring lines, a comment right after a dash.
 #[test]
-fn a_left_over_lines_in_an_item_is_written_back() -> Result<(), CdnfError> {
+fn what_the_reviews_found() {
+    let age = || pair(text("age"), text("12"));
+    assert_eq!(elements("a term\n: its definition\nage: 12\n"), [pair(text("a term"), text("its definition")), age()]);
+    assert_eq!(elements("- x\n: y\nage: 12\n"), [pair(list(vec![text("x")]), text("y")), age()]);
+    for before in ["\"name\": \"Bob\"", "name: Bob", "name: \"Bob\""] {
+        assert_eq!(elements(&format!("{before}\n\"age\": 12\n")), [pair(text("name"), text("Bob")), age()]);
+    }
+    assert_eq!(elements("- x\n\"age\": 12\n"), [list(vec![text("x")]), age()]);
+    assert_eq!(elements("\"x\"\n\"y\"\n"), [text("x"), text("y")]);
+    assert_eq!(elements("on\n\"two\": lines\n"), [text("on"), pair(text("two"), text("lines"))]);
+    assert_eq!(elements("a: b\n\"c\" d\n"), [pair(text("a"), text("b\n\"c\" d"))]);
+    assert_eq!(elements("a: b\n\"c\nd\": e\n"), [pair(text("a"), text("b\n\"c")), pair(text("d\""), text("e"))]);
+    assert_eq!(elements("- a\n-<:-> a comment\n--<:->\n"), [list(vec![text("a"), text(""), text("")])]);
+}
+
+/// Every short name is written so that it reads back, or refused.
+#[test]
+fn any_section_name_is_written_back() {
+    let marks = [":", ")", " ", "\"", "a", "-", "\\", "<:->", "\u{a0}"];
+    let mut names = vec![String::new()];
+    for length in 0..4 {
+        let longer: Vec<_> = names.iter().filter(|name| name.chars().count() >= length).flat_map(|name| marks.map(|mark| format!("{name}{mark}"))).collect();
+        names.extend(longer);
+    }
+    for name in names {
+        let Ok(section) = CdnfWriter::new().section(&name) else { continue };
+        let written = section.end_section().finish();
+        assert_eq!(cdnf::parse(&written).expect(&written).sections[0].name, name);
+    }
+}
+
+/// Two colons or more starting a line that nothing closes are text.
+#[test]
+fn colons_that_open_nothing_are_text() {
+    for each in ["::1 localhost", "::", ":::::", "::a", ":: a", "::std::vec", "::a <:-> b::", "::\"a\"", "  ::a"] {
+        let read = each.trim().split(" <:->").next().expect("a text");
+        assert_eq!(elements(each), [text(read)], "{each}");
+        assert_eq!(elements(&format!("x\n{each}\ny\n")), [text(&format!("x\n{read}\ny"))], "{each}");
+    }
+    assert!(cdnf::parse("::\u{a0}\"a <:-> b\"::\n").expect("parsed").sections[0].name == "a <:-> b");
+    assert_eq!(elements("::a b: c\n"), [pair(text("::a b"), text("c"))]);
+    assert_eq!(elements("::a:\nb\n"), [pair(text("::a"), text("b"))]);
+}
+
+/// A left over several lines is quoted, or its last line would be a pair of
+/// its own.
+#[test]
+fn a_left_over_lines_is_written_back() -> Result<(), CdnfError> {
+    assert_eq!(elements(&CdnfWriter::new().pair().text("on two\nlines")?.text("right")?.finish()), [pair(text("on two\nlines"), text("right"))]);
+    let written = CdnfWriter::new().pair().pair().text("on two\nlines")?.list().text("a")?.end_list()?.text("b")?.finish();
+    assert_eq!(elements(&written), [pair(pair(text("on two\nlines"), list(vec![text("a")])), text("b"))]);
     let written = CdnfWriter::new().list().pair().text("on two\nlines")?.text("right")?.text("last")?.end_list()?.finish();
     assert_eq!(elements(&written), [list(vec![pair(text("on two\nlines"), text("right")), text("last")])]);
     Ok(())
