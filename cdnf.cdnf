@@ -97,7 +97,7 @@ he replied, \"as I generally do every year\""
 :::::when to quote:::::
 
 Only a text that would otherwise read as something else needs quotes, one that:
-- holds a colon followed by a space or a line end
+- holds a colon that would make a pair
 - starts a line with one or two dashes and a space, or is a line of just those
 - starts a line with two colons or more
 - holds a comment mark
@@ -108,7 +108,13 @@ Only a text that would otherwise read as something else needs quotes, one that:
 
 ::::pairs::::
 
-A colon makes a pair when spaces or a newline follow it.
+A colon makes a pair when spaces or a newline follow it, and it is one of these three:
+- the first one on its line
+- the last thing on its line, where the pair's right comes below
+- right after a quoted text body
+
+Every other colon is plain text.
+
 One starting a line pairs the element before it, whatever element that is.
 The pair is of what came before it and the next element after it, whatever element that is.
 A colon followed by anything else is just text, like the ones in 12:54, http://example.com or C:\Windows\System32.
@@ -120,7 +126,8 @@ or right before a section header, the same as an item with no element.
 
 a pair : its right
 
-a pair of a pair : left : right <:-> parses to ("a pair of a pair", (left, right))
+a pair of a pair :
+left : right <:-> parses to ("a pair of a pair", ("left", "right"))
 
 a time : 12:54 <:-> parses to ("a time", "12:54")
 
@@ -132,9 +139,25 @@ two colons in a row:: right <:-> parses to ("two colons in a row:", "right")
 
 natural text: works <:-> parses to ("natural text", "works")
 
-title: Star Wars: A New Hope <:-> parses to ("title", ("Star Wars", "A New Hope"))
+title: Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
 
-title: "Star Wars: A New Hope" <:-> parses to ("title", "Star Wars: A New Hope")
+12:52:07 failed: error -48: no more memory <:-> parses to ("12:52:07 failed", "error -48: no more memory")
+
+server: ports:
+- 80
+- 443 <:-> parses to ("server", ("ports", ["80", "443"]))
+
+step: "wait": 5 seconds <:-> parses to ("step", ("wait", "5 seconds")), quotes nest pairs on one line
+
+Watch out for a right that starts with a quote of its own, it's quoted whole to stay one text.
+
+error: "foo.txt": no such file <:-> parses to ("error", ("foo.txt", "no such file"))
+
+error: "\"foo.txt\": no such file" <:-> parses to ("error", "\"foo.txt\": no such file")
+
+A right ending in a colon is quoted too, or it would pair with what comes below.
+
+mood: "happy :smile:" <:-> parses to ("mood", "happy :smile:")
 
 a pair of a list :
 - the list's first item
@@ -155,29 +178,28 @@ right of a very long pair
 
 
 
-Note: A text body on the right side of a pair, followed by more text on the very next line forms a single text body. For example:
-
-text body 1 : text
-body 2
-body 3 : text body 4 <:-> parses as (text body 1, (text\nbody 2\nbody 3, text body 4))
-
-But where every line up to the next blank line has a colon that makes a pair, each line is a pair of its own.
+A text body on the right of a pair goes on over the next lines, until a blank line or a line that is a pair itself.
+That line starts a new pair.
 
 name: Bob
-age: 12 <:-> parses to two pairs, ("name", "Bob") and ("age", "12")
+note: a long text that
+goes on here
+age: 12 <:-> parses to three pairs, ("name", "Bob"), ("note", "a long text that\ngoes on here") and ("age", "12")
+
+A line ending in its pair's colon still takes the next line as its right.
+
+one:
+two:
+three <:-> parses to ("one", ("two", "three"))
+
+So a text with a colon in a later line is quoted, or that line reads as a pair.
+
+a long text: "with a second
+line: all one text" <:-> parses to ("a long text", "with a second\nline: all one text")
+
+A text body before the first colon goes on over any lines, as the one of a left over two lines does above.
 
 A quote starting a later line is still plain text, so a left that needs quotes goes after a blank line or a dash.
-
-Other pairs one after another are parted by a blank line, or written as list items.
-
-- name: Bob
-- age: 12 <:-> parses to [("name", "Bob"), ("age", "12")]
-
-Where else a text body's lines end never changes what its colons mean.
-
-a long text: with a second
-colon, but not
-on every line: reads as it would on one line <:-> parses to ("a long text", ("with a second\ncolon, but not\non every line", "reads as it would on one line"))
 
 
 :::::a colon with nothing before it:::::
@@ -222,7 +244,16 @@ A line right after an item's text, with no dashes, is more of that text, not a n
 - an item whose text
 runs on two lines
 
-A list nested in another has its last item marked with 2 dashes instead, when the end of the nested list would be ambiguous otherwise.
+Unless that line is a pair, which ends the list, and all lists around it.
+
+likes:
+- trains
+- maps
+age: 12 <:-> parses to two pairs, ("likes", ["trains", "maps"]) and ("age", "12")
+
+Two dashes are only for a list nested in another, everything else works without them. They mark the nested
+list's last item when something of the outer list follows, an item or a colon, as nothing else tells
+which of the two lists goes on. A nested list with nothing after it needs none.
 
 everything at once :
 - one
@@ -300,6 +331,12 @@ A section never pairs, so a colon that passes the last list in sight pairs that 
 - x
 -- y
 : right of the list <:-> parses to (["x", "y"], "right of the list")
+
+A colon starting a line is the first one on it, so any other after it is text.
+
+- red
+- green
+: both: colors <:-> parses to (["red", "green"], "both: colors")
 
 Only the last item is paired by a colon on its own line.
 

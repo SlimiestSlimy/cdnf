@@ -96,7 +96,7 @@ fn a_colon_after_a_list_pairs_it() {
     assert_eq!(elements("a : b :\n-- x\n: z\n"), [pair(text("a"), pair(pair(text("b"), list(vec![text("x")])), text("z")))]);
     assert_eq!(elements("- x\n: - y\n"), [pair(list(vec![text("x")]), text("- y"))]);
     assert_eq!(elements("- x\n:\n- y\n-- z\n\nafter\n"), [pair(list(vec![text("x")]), list(vec![text("y"), text("z")])), text("after")]);
-    assert_eq!(elements("- x\n: a : b\n"), [pair(list(vec![text("x")]), pair(text("a"), text("b")))]);
+    assert_eq!(elements("- x\n: a : b\n"), [pair(list(vec![text("x")]), text("a : b"))]);
 }
 
 /// A colon starting a line pairs the element before it, whatever it is.
@@ -111,17 +111,20 @@ fn a_colon_starting_a_line_pairs_what_came_before() {
     assert_eq!(elements("a\n: b\n: c\n\nd\n: e\n"), [pair(pair(text("a"), text("b")), text("c")), pair(text("d"), text("e"))]);
 }
 
-/// Lines that are all pairs are a pair each, up to the next blank line; one
-/// line without a colon, and they are read as one text.
+/// After a pair or a list item, a line that is a pair is one of its own; any
+/// other line goes on with the text above.
 #[test]
 fn lines_of_pairs_are_a_pair_each() {
     let two = || [pair(text("name"), text("Bob")), pair(text("age"), text("12"))];
     assert_eq!(elements("name: Bob\nage: 12\n"), two());
     assert_eq!(elements("name: Bob <:-> a comment\n<:-> another\nage: 12\n\nafter\n"), [two().as_slice(), &[text("after")]].concat());
     assert_eq!(cdnf::parse("::a::\nname: Bob\nage: 12\n").expect("parsed").sections[0].elements, two());
-    assert_eq!(elements("a: b: c\nd: e\n"), [pair(text("a"), pair(text("b"), text("c"))), pair(text("d"), text("e"))]);
+    assert_eq!(elements("a: b: c\nd: e\n"), [pair(text("a"), text("b: c")), pair(text("d"), text("e"))]);
     assert_eq!(elements("a:\nb: c\n"), [pair(text("a"), pair(text("b"), text("c")))]);
-    assert_eq!(elements("a: b\nc\nd: e\n"), [pair(text("a"), pair(text("b\nc\nd"), text("e")))]);
+    assert_eq!(elements("a: b\nc\nd: e\n"), [pair(text("a"), text("b\nc")), pair(text("d"), text("e"))]);
+    assert_eq!(elements("a:\nb\nc: d\n"), [pair(text("a"), text("b")), pair(text("c"), text("d"))]);
+    assert_eq!(elements("a\nb: c\nd\n"), [pair(text("a\nb"), text("c\nd"))]);
+    assert_eq!(elements("a:\n- b\n- c\nd\ne: f\n"), [pair(text("a"), list(vec![text("b"), text("c\nd")])), pair(text("e"), text("f"))]);
     assert_eq!(elements("a: b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
     assert_eq!(elements("- a: b\n- c: d\n"), [list(vec![pair(text("a"), text("b")), pair(text("c"), text("d"))])]);
 }
@@ -144,6 +147,31 @@ fn pairs_of_several_lines_are_written_back() -> Result<(), CdnfError> {
     Ok(())
 }
 
+/// A line's first colon pairs, and one at its end: the others are text.
+#[test]
+fn a_line_pairs_once_and_at_its_end() {
+    let ports = || list(vec![text("80"), text("443")]);
+    assert_eq!(elements("title: Star Wars: A New Hope\n"), [pair(text("title"), text("Star Wars: A New Hope"))]);
+    assert_eq!(elements("- a : b : c\n"), [list(vec![pair(text("a"), text("b : c"))])]);
+    for end in ["", "  ", " <:-> a comment", "\r"] {
+        assert_eq!(elements(&format!("server: ports:{end}\n- 80\n- 443\n")), [pair(text("server"), pair(text("ports"), ports()))]);
+    }
+    assert_eq!(elements("a: b: c:\nd\n"), [pair(text("a"), pair(text("b: c"), text("d")))]);
+    assert_eq!(elements("- x\n: left: right\n"), [pair(list(vec![text("x")]), text("left: right"))]);
+    assert_eq!(elements("\"a: b\": c: d\n"), [pair(text("a: b"), text("c: d"))]);
+    assert_eq!(elements("a: \"b\": c\n"), [pair(text("a"), pair(text("b"), text("c")))]);
+    assert_eq!(elements("a: \"b\":\nc\n"), [pair(text("a"), pair(text("b"), text("c")))]);
+}
+
+/// A left over several lines in an item is quoted, or its last line would
+/// end the list.
+#[test]
+fn a_left_over_lines_in_an_item_is_written_back() -> Result<(), CdnfError> {
+    let written = CdnfWriter::new().list().pair().text("on two\nlines")?.text("right")?.text("last")?.end_list()?.finish();
+    assert_eq!(elements(&written), [list(vec![pair(text("on two\nlines"), text("right")), text("last")])]);
+    Ok(())
+}
+
 /// A pair's right is an empty text if no text or list comes.
 #[test]
 fn a_right_with_nothing_after_the_colon_is_an_empty_text() {
@@ -152,7 +180,7 @@ fn a_right_with_nothing_after_the_colon_is_an_empty_text() {
     assert_eq!(elements("the end :  \n\n<:-> a comment\n"), [pair(text("the end"), text(""))]);
     assert_eq!(elements("\"a\" :\n"), [pair(text("a"), text(""))]);
     assert_eq!(elements("- x\n:\n"), [pair(list(vec![text("x")]), text(""))]);
-    assert_eq!(elements("a : : b\n"), [pair(pair(text("a"), text("")), text("b"))]);
+    assert_eq!(elements("a : : b\n"), [pair(text("a"), text(": b"))]);
     assert_eq!(elements("- a :\n- b\n"), [list(vec![pair(text("a"), list(vec![text("b")]))])]);
     let document = cdnf::parse("the items are:\n\n::items::\n").expect("parsed");
     assert_eq!(document.elements, [pair(text("the items are"), text(""))]);
@@ -185,7 +213,7 @@ fn an_item_with_no_element_is_an_empty_text() {
 /// deepest is refused, each way of nesting, and just under it reads.
 #[test]
 fn nesting_has_a_limit() {
-    for (nesting, inside_the_limit) in [("a : ", 400), ("a\n: ", 400), ("- a :\n", 200), (": \n", 400)] {
+    for (nesting, inside_the_limit) in [("a :\n", 400), ("a\n: ", 400), ("- a :\n", 200), (": \n", 400)] {
         assert!(cdnf::parse(&nesting.repeat(inside_the_limit)).is_ok(), "{nesting:?} {inside_the_limit}");
         assert!(cdnf::parse(&nesting.repeat(100_000)).is_err(), "{nesting:?}");
     }
@@ -243,7 +271,7 @@ fn a_quoted_last_backslash_is_refused() -> Result<(), CdnfError> {
     assert!(writer().text("a: b\\").is_err());
     assert!(writer().pair().text("a: b\\").is_err());
     assert!(writer().section("a: b\\").is_err());
-    assert!(writer().pair().text("a")?.text("a: b\\").is_err());
+    assert!(writer().pair().text("a")?.text("a\nb: c\\").is_err());
     assert_eq!(elements(&writer().text("C:\\games\\")?.finish()), [text("C:\\games\\")]);
     Ok(())
 }

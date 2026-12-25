@@ -29,14 +29,18 @@ const INDENTATION: &str = "    ";
 /// Whether `text` must be quoted to read back as it is: a quote first --
 /// one later is text -- a comment's mark in it, or a line of it empty,
 /// with spaces at an end, starting with a colon or an item's dashes, or
-/// with a colon that makes a pair.
-fn needs_quotes(text: &str) -> bool {
+/// with a colon that makes a pair -- `on_a_right`, on the line of its
+/// pair's colon, only one at the first line's end does.
+fn needs_quotes(text: &str, on_a_right: bool) -> bool {
     let starts_an_item = |line: &str| {
         let after_dashes = line.trim_start_matches('-');
         (1..=2).contains(&(line.len() - after_dashes.len())) && (after_dashes.is_empty() || after_dashes.starts_with(char::is_whitespace))
     };
     let makes_a_pair = |line: &str| line.ends_with(':') || line.split(':').skip(1).any(|after_colon| after_colon.starts_with(char::is_whitespace));
-    text.starts_with('"') || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with("::") || starts_an_item(line) || makes_a_pair(line))
+    text.starts_with('"') || text.contains(COMMENT_MARK) || text.split('\n').enumerate().any(|(at, line)| {
+        let pairs = if on_a_right && at == 0 { line.ends_with(':') } else { makes_a_pair(line) };
+        line.is_empty() || line.trim() != line || line.starts_with("::") || starts_an_item(line) || pairs
+    })
 }
 
 /// What parts the next line from the last.
@@ -57,6 +61,11 @@ mod own {
     pub struct Written {
         /// The text.
         pub(super) text: String,
+        /// Whether the next text is the left of a pair in an item or on a right:
+        /// over several lines, its last would read as a pair of its own.
+        pub(super) left_in_another: bool,
+        /// Whether the next text is a pair's right, on its colon's line.
+        pub(super) after_a_colon: bool,
         /// What parts the next line from the last.
         pub(super) gap: Gap,
         /// The colons of the section open: one short of the first's before any.
@@ -161,7 +170,9 @@ impl Written {
     /// or refused, needing quotes and ending in a backslash, which would
     /// escape the closing one.
     fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
-        if !needs_quotes(text) {
+        let over_lines = std::mem::take(&mut self.left_in_another) && text.contains('\n');
+        let on_a_right = std::mem::take(&mut self.after_a_colon);
+        if !needs_quotes(text, on_a_right) && !over_lines {
             self.text.push_str(&text.replace('\n', &format!("\n{}", INDENTATION.repeat(self.line_depth))));
             return Ok(());
         }
@@ -258,7 +269,7 @@ pub struct LeftPairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
+        Self { written: Written { text: String::new(), left_in_another: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
     }
 }
 
@@ -308,8 +319,9 @@ fn open_item(written: &mut Written, depth: usize) -> usize {
 
 impl<Then> ElementPlace for EmptyList<Then> {
     type After = List<Then>;
-    fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
+    fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
         self.last_dash = open_item(written, self.depth);
+        written.left_in_another = matches!(kind, ElementKind::Pair);
         self.depth
     }
     fn after(self) -> List<Then> {
@@ -319,8 +331,9 @@ impl<Then> ElementPlace for EmptyList<Then> {
 
 impl<Then> ElementPlace for List<Then> {
     type After = Self;
-    fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
+    fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize {
         self.last_dash = open_item(written, self.depth);
+        written.left_in_another = matches!(kind, ElementKind::Pair);
         self.depth
     }
     fn after(self) -> Self {
@@ -350,9 +363,11 @@ impl<Then> ElementPlace for PairRight<Then> {
         match kind {
             ElementKind::Text => {
                 written.text.push(' ');
+                written.after_a_colon = true;
                 self.depth
             }
             ElementKind::Pair => {
+                written.left_in_another = true;
                 written.start_line(self.depth + 1);
                 self.depth + 1
             }
