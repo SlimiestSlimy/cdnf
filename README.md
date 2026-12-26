@@ -70,10 +70,10 @@ is a new element.
 a quoted text body : "colons : and - dashes <:-> stay
 as they are,
 
-blank lines too. A backslash escapes a \"quote\" or another backslash, \\.
-Any other backslash is just a backslash, like in C:\Windows."
+blank lines too. A backslash right before a \"quote\" makes that quote text.
+Any other backslash is just a backslash, like in C:\Windows or \\server."
 
-So a backslash right before the closing quote is written twice, or it would escape that quote.
+To keep a backslash right before a quote, write two. That's how a quoted text ends in one.
 
 "C:\my : games\\" <:-> parses to "C:\\my : games\\"
 
@@ -282,10 +282,26 @@ nobody :
 --
 and more text <:-> parses to ("nobody", []) and "and more text"
 
-With no list to end and no colon waiting, they are plain text.
+Right above a line starting with a colon, they are an empty list as well, if there is no list to end.
+
+--
+:
+- a
+- b <:-> parses to ([], ["a", "b"])
+
+Otherwise they are plain text.
 
 --
 Bob <:-> parses to "--\nBob"
+
+A list whose last item holds a list needs its own two dashes, or the colon pairs only that item.
+
+- one
+- two :
+    - inner
+    --
+--
+: its right <:-> parses to (["one", ("two", ["inner"])], "its right")
 
 A colon starting a line follows the two dashes too, and then pairs the pair that holds the list.
 

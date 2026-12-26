@@ -59,7 +59,8 @@ pub(crate) enum Token {
     Colon,
     /// Text on one line between two marks, its ends' spaces let go.
     Text(String),
-    /// A quoted text, its escapes read: `\"` a quote, `\\` a backslash.
+    /// A quoted text, its escapes read: right before a quote, two
+    /// backslashes are one, and one left over makes that quote text.
     Quoted(String),
     /// One line's end between two lines with something on them.
     LineEnd,
@@ -178,7 +179,9 @@ impl Tokenizer<'_> {
         let bytes = self.text.as_bytes();
         let mut closing = self.at + 1;
         while bytes.get(closing)? != &b'"' {
-            closing += if bytes[closing] == b'\\' && matches!(bytes.get(closing + 1), Some(b'"' | b'\\')) { 2 } else { 1 };
+            let backslashes = bytes[closing..].iter().take_while(|&&byte| byte == b'\\').count();
+            let escapes_a_quote = backslashes % 2 == 1 && bytes.get(closing + backslashes) == Some(&b'"');
+            closing += backslashes.max(1) + usize::from(escapes_a_quote);
         }
         Some(&self.text[closing + 1..])
     }
@@ -368,9 +371,15 @@ impl Tokenizer<'_> {
         loop {
             match self.peek() {
                 None | Some(b'"') => break,
-                Some(b'\\') if let Some(&escaped @ (b'"' | b'\\')) = self.text.as_bytes().get(self.at + 1) => {
-                    quoted.push(escaped);
-                    self.at += 2;
+                Some(b'\\') => {
+                    let backslashes = self.run_of(b'\\');
+                    self.at += backslashes;
+                    let before_a_quote = self.peek() == Some(b'"');
+                    quoted.extend(std::iter::repeat_n(b'\\', if before_a_quote { backslashes / 2 } else { backslashes }));
+                    if before_a_quote && backslashes % 2 == 1 {
+                        quoted.push(b'"');
+                        self.at += 1;
+                    }
                     continue;
                 }
                 Some(b'\n') => {

@@ -432,11 +432,11 @@ fn a_quote_only_opens_what_stands_alone() {
     assert_eq!(cdnf::parse("::\"a\" b::\n").expect("parsed").sections[0].name, "\"a\" b");
 }
 
-/// A quoted text: `\"` and `\\` alone escape.
+/// A quoted text: backslashes escape right before a quote alone.
 #[test]
 fn quotes_and_backslashes_are_escaped() {
     assert_eq!(elements(r#""a\b c""#), [text(r"a\b c")]);
-    assert_eq!(elements(r#""a\\b""#), [text(r"a\b")]);
+    assert_eq!(elements(r#""a\\b : \\\c""#), [text(r"a\\b : \\\c")]);
     assert_eq!(elements(r#""a\\\" b""#), [text(r#"a\" b"#)]);
     assert_eq!(elements(r#""a\\" : b"#), [pair(text(r"a\"), text("b"))]);
     assert_eq!(elements(r#""a\\\\""#), [text(r"a\\")]);
@@ -514,20 +514,45 @@ fn every_left_is_written_back() -> Result<(), CdnfError> {
     Ok(())
 }
 
+/// Lists on a left, empty or ending in a list, are written back.
+#[test]
+fn lists_on_a_left_are_written_back() -> Result<(), CdnfError> {
+    let empty = || list(Vec::new());
+    let written = CdnfWriter::new()
+        .pair().list().end_list()?.text("z")?
+        .pair().list().end_list()?.list().end_list()?
+        .pair().list().pair().text("a")?.list().end_list()?.end_list()?.text("z")?
+        .pair().list().text("a")?.pair().text("b")?.list().text("c")?.end_list()?.end_list()?.list().text("z")?.end_list()?
+        .pair().pair().list().end_list()?.list().text("y")?.end_list()?.text("z")?
+        .section("s")?.pair().list().end_list()?.text("z")?.end_section()
+        .finish();
+    let read = cdnf::parse(&written).expect(&written);
+    let expected = [
+        pair(empty(), text("z")),
+        pair(empty(), empty()),
+        pair(list(vec![pair(text("a"), empty())]), text("z")),
+        pair(list(vec![text("a"), pair(text("b"), list(vec![text("c")]))]), list(vec![text("z")])),
+        pair(pair(empty(), list(vec![text("y")])), text("z")),
+    ];
+    assert_eq!(read.elements, expected, "{written}");
+    assert_eq!(read.sections[0].elements, [pair(empty(), text("z"))], "{written}");
+    Ok(())
+}
+
 /// What the format has no way to write is refused where the list ends.
 #[test]
 fn what_no_colon_can_reach_is_refused() -> Result<(), CdnfError> {
     assert!(CdnfWriter::new().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().list().end_list().is_err());
-    let left_list_ending_in_an_empty_one = CdnfWriter::new().pair().list().pair().text("a")?.list().end_list()?.end_list();
-    assert!(left_list_ending_in_an_empty_one.is_err());
-    let left_list_ending_in_a_list = CdnfWriter::new().pair().list().pair().text("a")?.list().text("x")?.end_list()?.end_list();
-    assert!(left_list_ending_in_a_list.is_err());
+    assert!(CdnfWriter::new().pair().text("k")?.pair().list().end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k")?.pair().pair().list().end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k")?.pair().list().pair().text("a")?.list().end_list()?.end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k")?.pair().list().pair().text("a")?.list().text("x")?.end_list()?.end_list().is_err());
     Ok(())
 }
 
-/// Two dashes alone on a line end the innermost list and hold nothing. Below
-/// a colon that waits, they are an empty list; with neither there, text.
+/// Two dashes alone on a line end the innermost list and hold nothing. With
+/// none to end, they are an empty list below a colon that waits, or as an
+/// element of their own right before one; with neither there, text.
 #[test]
 fn two_dashes_end_a_list() {
     let a = || pair(text("a"), list(vec![text("x")]));
@@ -541,11 +566,18 @@ fn two_dashes_end_a_list() {
     assert_eq!(elements("a :\n\n--\n: z\n"), [pair(empty(), text("z"))]);
     assert_eq!(elements("- a :\n--\n- b\n"), [list(vec![empty(), text("b")])]);
     assert_eq!(elements("- a :\n--\n--\n- b\n"), [list(vec![empty()]), list(vec![text("b")])]);
+    let left = || pair(list(Vec::new()), list(vec![text("x")]));
+    assert_eq!(elements("--\n:\n- x\n"), [left()]);
+    assert_eq!(elements("b\n\n-- <:-> a comment\n\n:\n\n- x\n"), [text("b"), left()]);
+    assert_eq!(elements("- b\n--\n--\n:\n- x\n"), [list(vec![text("b")]), left()]);
+    assert_eq!(elements("--\n:\n--\n: z\n"), [pair(pair(list(Vec::new()), list(Vec::new())), text("z"))]);
+    assert_eq!(elements("a\n--\n: z\n"), [pair(text("a\n--"), text("z"))]);
     assert_eq!(elements("- x\n:\n--\n"), [pair(list(vec![text("x")]), list(Vec::new()))]);
     assert_eq!(elements("a : --\n- --\n"), [pair(text("a"), text("--")), list(vec![text("--")])]);
     assert_eq!(elements("Regards,\n--\nBob\n"), [text("Regards,\n--\nBob")]);
     assert_eq!(elements("--\n"), [text("--")]);
-    assert_eq!(elements("--\n: z\n"), [pair(text("--"), text("z"))]);
+    assert_eq!(elements("--\nBob\n: z\n"), [pair(text("--\nBob"), text("z"))]);
+    assert_eq!(elements("Bob\n\n--\n\nAnn\n"), [text("Bob"), text("--"), text("Ann")]);
     assert_eq!(elements("- x\n\nBob\n--\n"), [list(vec![text("x")]), text("Bob\n--")]);
     assert_eq!(elements("To be.\n-- Oscar Wilde\n"), [text("To be.\n-- Oscar Wilde")]);
     assert_eq!(elements("- x\n-- a : b\n"), [list(vec![text("x")]), pair(text("-- a"), text("b"))]);

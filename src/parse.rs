@@ -91,6 +91,12 @@ impl Parser {
         }
     }
 
+    /// Whether a colon comes after the token next, line ends between let be.
+    fn a_colon_follows(&self) -> bool {
+        let mut after = self.tokens[self.next + 1..].iter().map(|located| &located.token);
+        after.find(|token| !matches!(token, Token::LineEnd | Token::BlankLine)) == Some(&Token::Colon)
+    }
+
     /// Whether a colon comes next, past the line ends before it.
     fn colon_next(&mut self) -> bool {
         self.skip_line_ends();
@@ -98,7 +104,8 @@ impl Parser {
     }
 
     /// The next element, line ends before it let be: a list, a quoted
-    /// text, a text body or an empty text if a colon comes first -- paired
+    /// text, a text body, an empty list if two dashes and then a colon come, or an
+    /// empty text if a colon comes first -- paired
     /// with the element after it if a colon follows.
     fn element(&mut self) -> Result<Element, CdnfError> {
         self.depth += 1;
@@ -116,6 +123,11 @@ impl Parser {
             None | Some(Token::SectionHeader { .. }) => unreachable!("elements stop at them, pairs and items check"),
             Some(Token::Colon) => Element::Text(String::new()),
             Some(Token::Dash) => return self.list(),
+            Some(Token::ListEnd) if self.a_colon_follows() => {
+                self.next += 1;
+                self.skip_line_ends();
+                Element::List(Vec::new())
+            }
             Some(Token::Quoted(_)) => {
                 let Some(Token::Quoted(quoted)) = self.take() else { unreachable!("peeked") };
                 Element::Text(quoted)

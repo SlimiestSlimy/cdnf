@@ -35,6 +35,12 @@ fn needs_quotes(text: &str) -> bool {
     text.starts_with(['"', BYTE_ORDER_MARK]) || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with("::") || is_a_lists_mark(line) || makes_a_pair(line))
 }
 
+/// `text`, the backslashes it ends with doubled: a quote comes next.
+fn doubled_at_the_end(text: &str) -> String {
+    let backslashes = text.len() - text.trim_end_matches('\\').len();
+    text.to_string() + &"\\".repeat(backslashes)
+}
+
 /// What parts the next line from the last.
 #[derive(Clone, Copy)]
 enum Gap {
@@ -88,8 +94,12 @@ mod own {
         /// Its two dashes, which can come right after the colon before it: it
         /// may be empty.
         DashesOrEmpty,
-        /// The colon of the pair it is the left of.
+        /// The colon of the pair it is the left of, after its two dashes if
+        /// it is empty or its last item ends in a list.
         Colon,
+        /// The colon alone, its pair another's right: after two dashes, the
+        /// colon would pair that other.
+        ColonAlone,
     }
 
     /// A place an element is written in: a section's level, an item of a
@@ -106,6 +116,10 @@ mod own {
         /// What a list here ends with.
         fn list_end(&self) -> ListEnd {
             ListEnd::Dashes
+        }
+        /// What a list on the left of a pair here ends with.
+        fn left_list_end(&self) -> ListEnd {
+            ListEnd::Colon
         }
     }
 
@@ -187,9 +201,10 @@ impl Written {
         self.push_quoted(text)
     }
 
-    /// `text` in quotes, its quotes and backslashes escaped.
+    /// `text` in quotes, a backslash before each quote of it, and one more
+    /// for each backslash right before a quote or the end.
     fn push_quoted(&mut self, text: &str) -> Result<(), CdnfError> {
-        self.text.push_str(&format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")));
+        self.text.push_str(&format!("\"{}\"", text.split('"').map(doubled_at_the_end).collect::<Vec<_>>().join("\\\"")));
         Ok(())
     }
 }
@@ -354,7 +369,10 @@ impl<Place: HoldsTexts> ElementPlace for PairLeft<Place> {
         self.place.pair_right_here(self.depth, self.left)
     }
     fn list_end(&self) -> ListEnd {
-        ListEnd::Colon
+        self.place.left_list_end()
+    }
+    fn left_list_end(&self) -> ListEnd {
+        self.place.left_list_end()
     }
 }
 
@@ -380,6 +398,9 @@ impl<Then> ElementPlace for PairRight<Then> {
     }
     fn list_end(&self) -> ListEnd {
         ListEnd::DashesOrEmpty
+    }
+    fn left_list_end(&self) -> ListEnd {
+        ListEnd::ColonAlone
     }
 }
 
@@ -480,11 +501,13 @@ impl<Place: HoldsLists> CdnfWriter<Place> {
 }
 
 impl<Then> CdnfWriter<EmptyList<Then>> {
-    /// The list ended, empty. Or refused anywhere but on a pair's right, the
-    /// format having no way to write it there.
+    /// The list ended, empty. Or refused, the format having no way to write
+    /// it: outside of a pair, or on the left of one that is another's right.
     pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
-        if self.state.end != ListEnd::DashesOrEmpty {
-            return Err(self.written.refusal("a list can only be empty on a pair's right".to_string()));
+        match self.state.end {
+            ListEnd::DashesOrEmpty | ListEnd::Colon => {}
+            ListEnd::Dashes => return Err(self.written.refusal("an empty list outside of a pair can't be written".to_string())),
+            ListEnd::ColonAlone => return Err(self.written.refusal("an empty list on the left of a pair that is another's right can't be written".to_string())),
         }
         self.written.push_list_end(self.state.depth);
         Ok(CdnfWriter { written: self.written, state: self.state.then })
@@ -493,13 +516,14 @@ impl<Then> CdnfWriter<EmptyList<Then>> {
 
 impl<Then> CdnfWriter<List<Then>> {
     /// The list ended, by its two dashes, or on a pair's left by the colon
-    /// after it. Or refused, the format having no way to write it: a list on
-    /// a left ending in a list, whose pair the colon would pair instead.
+    /// after it. Or refused, the format having no way to write it: a list
+    /// ending in a list, on the left of a pair that is another's right.
     pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
-        if self.state.end != ListEnd::Colon {
-            self.written.push_list_end(self.state.depth);
-        } else if self.written.list_ended_at == self.written.text.len() {
-            return Err(self.written.refusal("a list on a pair's left can't end in another list".to_string()));
+        let ends_in_a_list = self.written.list_ended_at == self.written.text.len();
+        match self.state.end {
+            ListEnd::Colon | ListEnd::ColonAlone if !ends_in_a_list => {}
+            ListEnd::ColonAlone => return Err(self.written.refusal("a list ending in a list, on the left of a pair that is another's right, can't be written".to_string())),
+            _ => self.written.push_list_end(self.state.depth),
         }
         Ok(CdnfWriter { written: self.written, state: self.state.then })
     }
