@@ -30,10 +30,32 @@ fn elements(text: &str) -> Vec<Element> {
     cdnf::parse(text).expect("parsed").elements
 }
 
-/// `cdnf.cdnf`, the rules written in them, reads as they say.
+/// `element` the way the rules file says what an example parses to.
+fn shown(element: &Element) -> String {
+    match element {
+        Element::Text(text) => format!("{text:?}"),
+        Element::Pair(left, right) => format!("({}, {})", shown(left), shown(right)),
+        Element::List(items) => format!("[{}]", items.iter().map(shown).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// The elements of `sections`, in the order they are written in.
+fn all_shown(sections: &[Section]) -> Vec<String> {
+    sections.iter().flat_map(|section| section.elements.iter().map(shown).chain(all_shown(&section.sections))).collect()
+}
+
+/// `cdnf.cdnf`, the specification: each of its examples reads as the comment
+/// after it says.
 #[test]
-fn the_rules_file_reads() {
-    cdnf::parse(include_str!("../cdnf.cdnf")).expect("the rules read");
+fn the_rules_file_reads_as_it_says() {
+    let rules = include_str!("../cdnf.cdnf");
+    let read = all_shown(&cdnf::parse(rules).expect("the rules read").sections);
+    let mut next = 0;
+    for (_, says) in rules.lines().filter_map(|line| line.split_once("<:-> parses to ")) {
+        let reads_so = |&(from, to): &(usize, usize)| read[from..to].join(" and ") == says;
+        let found = (next..read.len()).flat_map(|from| (from + 1..=read.len().min(from + 2)).map(move |to| (from, to))).find(reads_so);
+        next = found.unwrap_or_else(|| panic!("nothing reads as {says}, from {:#?}", &read[next..read.len().min(next + 4)])).1;
+    }
 }
 
 /// `README.md` is the rules file in a code block, nothing else.
@@ -264,6 +286,47 @@ fn an_item_with_no_element_is_an_empty_text() {
     assert_eq!(elements("- <:-> a comment\n"), [list(vec![text("")])]);
     assert_eq!(elements("-"), [list(vec![text("")])]);
     assert_eq!(elements("-\n: z\n"), [pair(list(vec![text("")]), text("z"))]);
+}
+
+/// How many levels `element` has, itself the first.
+fn levels(element: &Element) -> usize {
+    1 + match element {
+        Element::Text(_) => 0,
+        Element::Pair(left, right) => levels(left).max(levels(right)),
+        Element::List(items) => items.iter().map(levels).max().unwrap_or(0),
+    }
+}
+
+/// Exactly 1000 levels read, one more is refused, whichever way they nest.
+#[test]
+fn elements_nest_1000_levels() {
+    let ways: [(&str, &str, &str, usize); 7] = [
+        ("", "a:\n", "x", 1),
+        ("", "a:\n", "", 1),
+        ("a", "\n: x", "", 1),
+        ("a:\n--", "\n: x", "", 1),
+        ("a:\n- x\n--", "\n:\n- x\n--", "", 1),
+        ("- x", "\n: x", "", 1),
+        ("", "- a:\n", "- x", 2),
+    ];
+    for (first, nesting, last, levels_each) in ways {
+        let nested = |times: usize| format!("{first}{}{last}", nesting.repeat(times));
+        let base = levels(&elements(&nested(10))[0]) - 10 * levels_each;
+        let deepest = (1000 - base) / levels_each;
+        let read = elements(&nested(deepest));
+        assert_eq!((read.len(), levels(&read[0])), (1, base + deepest * levels_each), "{nesting:?}");
+        assert!(cdnf::parse(&nested(deepest + 1)).is_err(), "{nesting:?}");
+    }
+}
+
+/// Lefts that nest on each level count as well, a long text never runs the
+/// stack out.
+#[test]
+fn lefts_on_every_level_count() {
+    let nested = |lefts: usize| (0..400).fold("- x\n--\n".to_string(), |inner, _| format!("- a:\n{inner}--\n{}", ":\n- w\n--\n".repeat(lefts)));
+    assert!(cdnf::parse(&nested(0)).is_ok());
+    assert!(cdnf::parse(&nested(1)).is_err());
+    assert!(cdnf::parse(&nested(500)).is_err());
 }
 
 /// A text anyone can write never runs the stack out: nesting past the

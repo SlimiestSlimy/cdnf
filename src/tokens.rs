@@ -93,7 +93,7 @@ fn part_pairs(tokens: &mut [Located]) {
     while at < tokens.len() {
         let end = at + tokens[at..].iter().take_while(|located| !matches!(located.token, Token::LineEnd | Token::BlankLine)).count();
         let is_a_pair = tokens[at..end].iter().any(|located| located.token == Token::Colon);
-        if at > 0 && is_a_pair && matches!(tokens[at].token, Token::Text(_) | Token::Quoted(_)) {
+        if at > 0 && is_a_pair && matches!(tokens[at].token, Token::Text(_)) {
             tokens[at - 1].token = Token::BlankLine;
         }
         at = end + 1;

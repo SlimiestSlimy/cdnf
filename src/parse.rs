@@ -10,7 +10,7 @@ const DEEPEST_NESTING: usize = 1000;
 
 /// `text` read as a document: or the first thing wrong in it.
 pub fn parse(text: &str) -> Result<Document, CdnfError> {
-    let mut parser = Parser { tokens: tokens(text)?, next: 0, depth: 0, open_lists: 0 };
+    let mut parser = Parser { tokens: tokens(text)?, next: 0, depth: 0, height: 1, open_lists: 0 };
     let elements = parser.elements()?;
     let sections = parser.sections(FIRST_SECTION_COLONS)?;
     debug_assert!(parser.peek().is_none(), "every section read, every token read");
@@ -25,6 +25,8 @@ struct Parser {
     next: usize,
     /// How deep the element being read is.
     depth: usize,
+    /// How many levels the element last read has, itself the first.
+    height: usize,
     /// The lists being read, each inside the one before.
     open_lists: usize,
 }
@@ -55,10 +57,17 @@ impl Parser {
         }
     }
 
-    /// One level deeper: or refused, past the deepest.
-    fn nest(&mut self) -> Result<(), CdnfError> {
-        self.depth += 1;
-        if self.depth > DEEPEST_NESTING {
+    /// The element read holds others, the highest of them of `highest` levels:
+    /// or is refused, if they go past the deepest. What a colon makes a left
+    /// goes deeper only then.
+    fn hold(&mut self, highest: usize) -> Result<(), CdnfError> {
+        self.height = highest + 1;
+        self.nested_to(self.depth.max(1) + highest)
+    }
+
+    /// Refused, if `level` is past the deepest.
+    fn nested_to(&self, level: usize) -> Result<(), CdnfError> {
+        if level > DEEPEST_NESTING {
             return self.refused(format!("elements nested more than {DEEPEST_NESTING} deep"));
         }
         Ok(())
@@ -73,13 +82,11 @@ impl Parser {
             if matches!(self.peek(), None | Some(Token::SectionHeader { .. })) {
                 return Ok(elements);
             }
-            let (mut element, depth) = (self.element()?, self.depth);
+            let mut element = self.element()?;
             while self.colon_next() {
                 self.next += 1;
-                self.nest()?;
                 element = self.pair_of(element)?;
             }
-            self.depth = depth;
             elements.push(element);
         }
     }
@@ -94,7 +101,8 @@ impl Parser {
     /// text, a text body or an empty text if a colon comes first -- paired
     /// with the element after it if a colon follows.
     fn element(&mut self) -> Result<Element, CdnfError> {
-        self.nest()?;
+        self.depth += 1;
+        self.nested_to(self.depth)?;
         let element = self.element_here();
         self.depth -= 1;
         element
@@ -103,6 +111,7 @@ impl Parser {
     /// The next element, a level in.
     fn element_here(&mut self) -> Result<Element, CdnfError> {
         self.skip_line_ends();
+        self.height = 1;
         let first = match self.peek() {
             None | Some(Token::SectionHeader { .. }) => unreachable!("elements stop at them, pairs and items check"),
             Some(Token::Colon) => Element::Text(String::new()),
@@ -124,26 +133,27 @@ impl Parser {
     /// `left` paired with the next element: an empty list if two dashes
     /// come, an empty text if nothing does. The pair is the left of another
     /// if its right is a list that two dashes ended, and a colon comes next.
-    fn pair_of(&mut self, left: Element) -> Result<Element, CdnfError> {
-        self.skip_line_ends();
-        let right = match self.peek() {
-            None | Some(Token::SectionHeader { .. } | Token::Colon) => Element::Text(String::new()),
-            Some(Token::ListEnd) => {
-                self.next += 1;
-                Element::List(Vec::new())
+    fn pair_of(&mut self, mut left: Element) -> Result<Element, CdnfError> {
+        loop {
+            let left_height = self.height;
+            self.skip_line_ends();
+            self.height = 1;
+            let right = match self.peek() {
+                None | Some(Token::SectionHeader { .. } | Token::Colon) => Element::Text(String::new()),
+                Some(Token::ListEnd) => {
+                    self.next += 1;
+                    Element::List(Vec::new())
+                }
+                Some(_) => self.element()?,
+            };
+            let right_is_list = matches!(right, Element::List(_));
+            left = Element::Pair(Box::new(left), Box::new(right));
+            self.hold(left_height.max(self.height))?;
+            if !right_is_list || !self.colon_next() {
+                return Ok(left);
             }
-            Some(_) => self.element()?,
-        };
-        let right_is_list = matches!(right, Element::List(_));
-        let pair = Element::Pair(Box::new(left), Box::new(right));
-        if !right_is_list || !self.colon_next() {
-            return Ok(pair);
+            self.next += 1;
         }
-        self.next += 1;
-        self.nest()?;
-        let paired = self.pair_of(pair);
-        self.depth -= 1;
-        paired
     }
 
     /// A list: a dash and the element after it on its line, an empty text
@@ -151,15 +161,18 @@ impl Parser {
     /// it, so the list around it goes on; so does whatever is no item, and a
     /// colon next pairs it.
     fn list(&mut self) -> Result<Element, CdnfError> {
-        let mut items = Vec::new();
+        let (mut items, mut highest) = (Vec::new(), 1);
         self.open_lists += 1;
         while self.peek() == Some(&Token::Dash) {
             self.next += 1;
+            self.height = 1;
             let empty = matches!(self.peek(), None | Some(Token::LineEnd | Token::BlankLine));
             items.push(if empty { Element::Text(String::new()) } else { self.element()? });
+            highest = highest.max(self.height);
             self.skip_line_ends();
         }
         self.open_lists -= 1;
+        self.hold(highest)?;
         let list = Element::List(items);
         match self.peek() {
             Some(Token::ListEnd) => self.next += 1,
