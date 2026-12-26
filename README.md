@@ -80,7 +80,7 @@ A text that needs quotes can't end in a backslash, a writer refuses it.
 "two" <:-> parses to "one" and "two"
 
 a line above
-"its: left" : its right <:-> parses to "a line above" and ("its: left", "its right")
+"its : left" : its right <:-> parses to "a line above" and ("its : left", "its right")
 
 - an item
 --
@@ -93,20 +93,20 @@ he wrote
 
 no element starts below
 "so this
-is text": it is <:-> parses to "no element starts below\n\"so this" and ("is text\"", "it is")
+is text" : it is <:-> parses to "no element starts below\n\"so this" and ("is text\"", "it is")
 
 he said "hi" : its right <:-> parses to ("he said \"hi\"", "its right")
 
-"Listen: we go now," he said. <:-> parses to ("\"Listen", "we go now,\" he said.")
+"Listen: we go now," he said. <:-> parses to "\"Listen: we go now,\" he said."
 
 Watch out for a closing quote left out, the text runs on to the next quote if that one could close it.
 
-note: "fine
-screen: 27" <:-> parses to ("note", "fine\nscreen: 27")
+note : "fine
+screen : 27" <:-> parses to ("note", "fine\nscreen : 27")
 
 Only a text that would otherwise read as something else needs quotes, one that:
 - is empty
-- holds a comment mark or a colon that would make a pair
+- holds a comment mark or a colon that stands alone
 - starts with a quote that would open a quoted text
 - has a line starting like a list item or a section header, or of two dashes alone
 - has an empty line inside, or a line with spaces at its start or end
@@ -114,52 +114,46 @@ Only a text that would otherwise read as something else needs quotes, one that:
 
 ::::pairs::::
 
-A colon makes a pair when spaces or a newline follow it, and it is one of these three:
-- the first such colon on its line
-- the last thing on its line, where the pair's right comes below
-- right after a quoted text body
+A colon makes a pair when it stands alone, with a space, a line's start or a line's end on each side of it.
+Every other colon is plain text, like the ones in 12:54, name:value, :) or after a word: like here.
 
-Every other colon is plain text, like the ones in 12:54, name:value or :) at a line's start.
+name: Bob
+age : 12 <:-> parses to "name: Bob" and ("age", "12")
 
-title: Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
+title : Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
 
-server: ports:
+error : "foo.txt": no such file <:-> parses to ("error", "\"foo.txt\": no such file")
+
+A line can have several, each pairs the element before it with everything after it.
+
+server : ports :
 - 80
 - 443 <:-> parses to ("server", ("ports", ["80", "443"]))
 
-Watch out for a right that starts with a quoted text and a colon, it is a pair too.
-
-error: "foo.txt": no such file <:-> parses to ("error", ("foo.txt", "no such file"))
-
 The right is the next element, whatever it is and however far below. It is only empty by itself at the
-end of a document, before a section header, or before a line starting with a pair's colon.
+end of a document, before a section header, or before another pair's colon.
 
-a key:
+a key :
 : another right <:-> parses to (("a key", ""), "another right")
 
-shopping:
+shopping :
 
 - milk
 - bread <:-> parses to ("shopping", ["milk", "bread"])
 
-phone: ""
-mail: none <:-> parses to ("phone", "") and ("mail", "none")
+phone : ""
+mail : none <:-> parses to ("phone", "") and ("mail", "none")
 
 A pair has one right, so several pairs under one are a list.
 
-server:
-- host: here
-- port: 80 <:-> parses to ("server", [("host", "here"), ("port", "80")])
+server :
+- host : here
+- port : 80 <:-> parses to ("server", [("host", "here"), ("port", "80")])
 
 A line that is a pair always starts a new element, whatever is above it.
 
 my ship is old
-name: Rusty <:-> parses to "my ship is old" and ("name", "Rusty")
-
-Watch out for a long sentence with a colon on two of its lines, that is two pairs as well. Only quotes help.
-
-weather: cold, but there
-is one thing: snow <:-> parses to ("weather", "cold, but there") and ("is one thing", "snow")
+name : Rusty <:-> parses to "my ship is old" and ("name", "Rusty")
 
 
 :::::a colon starting a line:::::
@@ -184,7 +178,7 @@ a left
 : its right
 : a third <:-> parses to (("a left", "its right"), "a third")
 
-This right is empty, a section header comes next:
+This right is empty, a section header comes next :
 <:-> parses to ("This right is empty, a section header comes next", "")
 
 
@@ -206,40 +200,40 @@ Any other dash is plain text, like the ones in -5, --flag, ---, -- Oscar Wilde o
 ---
 -- Oscar Wilde <:-> parses to "-5 to 10\n--flag\n---\n-- Oscar Wilde"
 
-left: - right <:-> parses to ("left", "- right")
+left : - right <:-> parses to ("left", "- right")
 
 Blank lines between items are fine. A list ends at the first element that is not an item, but a line of
 plain text right below an item's unquoted text is still that text.
 
-likes:
+likes :
 - trains
 
 - maps
   of any size
-age: 12 <:-> parses to ("likes", ["trains", "maps\nof any size"]) and ("age", "12")
+age : 12 <:-> parses to ("likes", ["trains", "maps\nof any size"]) and ("age", "12")
 
 Indentation means nothing, so lists nest only through a pair's colon, which takes all the items after it.
 Two dashes alone on a line end the innermost list and hold nothing, what follows then belongs to
 whatever holds that list.
 
-- Bob:
-    - age: 12
-    - job: cook
+- Bob :
+    - age : 12
+    - job : cook
     -- <:-> Bob's list ends
-- Ann:
-    - age: 9 <:-> parses to [("Bob", [("age", "12"), ("job", "cook")]), ("Ann", [("age", "9")])]
+- Ann :
+    - age : 9 <:-> parses to [("Bob", [("age", "12"), ("job", "cook")]), ("Ann", [("age", "9")])]
 
 Without the two dashes, Ann would be an item of Bob's list. And a pair with no dash is only part
 of the item above it if that one still waits for its right.
 
-- name: Ann
-  age: 3 <:-> parses to [("name", "Ann")] and ("age", "3")
+- name : Ann
+  age : 3 <:-> parses to [("name", "Ann")] and ("age", "3")
 
 Right below a colon still waiting for its right, two dashes are an empty list, and end no other.
 
-- friends:
+- friends :
 --
-- foes: none <:-> parses to [("friends", []), ("foes", "none")]
+- foes : none <:-> parses to [("friends", []), ("foes", "none")]
 
 With no list to end and no colon waiting, they are plain text.
 
@@ -267,7 +261,7 @@ a key :
 
 It pairs a pair with an empty list the same way.
 
-- a key:
+- a key :
   --
   : the pair's right
 - next <:-> parses to [(("a key", []), "the pair's right"), "next"]
@@ -301,6 +295,7 @@ everything at once :
 
 A section header is a line of two or more colons, a text body of one line, and the same number of colons
 again. The text can be quoted but not empty, no spaces come before the header, and only a comment comes after it.
+One colon in it is plain text, spaces around it or not.
 
 A line starting with two or more colons is just text when no two or more colons end a word after them.
 When they do and it is not a section header, it is a parse error.
@@ -309,8 +304,8 @@ When they do and it is not a section header, it is a parse error.
 ::std::vec <:-> parses to "::1 localhost\n::std::vec"
 
 
-::::"a quoted header: with a colon"::::  <:-> and a comment after it
-"right below: a quoted text" <:-> parses to "right below: a quoted text"
+::::"a quoted header :: with colons"::::  <:-> and a comment after it
+"right below : a quoted text" <:-> parses to "right below : a quoted text"
 
 The first section is always level 1, of two colons, and each level deeper has one colon more.
 Skipping a level is a parse error.
@@ -339,7 +334,7 @@ a comment.
 
 no space is needed before it<:-> parses to "no space is needed before it"
 
-items:<:-> this colon is still the last thing on its line
+items :<:-> this colon is still the last thing on its line
 - an item <:-> parses to ("items", ["an item"])
 
 this text body
@@ -347,8 +342,8 @@ this text body
 goes on <:-> parses to "this text body\ngoes on"
 
 
-::a last section, its elements a list::
+::the end : a last section, its elements a list::
 - the last item
 
-This right is empty, the document ends here: <:-> parses to ("This right is empty, the document ends here", "")
+This right is empty, the document ends here : <:-> parses to ("This right is empty, the document ends here", "")
 ```

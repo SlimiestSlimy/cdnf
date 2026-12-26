@@ -1,7 +1,8 @@
 //! The tokenizer ([`tokens`]): a text into its tokens, each with its
 //! line -- the marks of the format, and the text between them. Comments
-//! and the spaces at a line's start mean nothing, and are let go. A colon
-//! or a dash is a mark only with a space or a line's end after it.
+//! and the spaces at a line's start mean nothing, and are let go. A dash
+//! is a mark only with a space or a line's end after it, a colon with one on
+//! both its sides.
 //! Every mark is ASCII, so what lies between two is whole UTF-8.
 
 use crate::CdnfError;
@@ -21,10 +22,10 @@ fn ends_a_word(after: &str) -> bool {
     after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(COMMENT_MARK)
 }
 
-/// Whether `rest` of a line starts with a colon that makes a pair: a word
-/// ending past it, and the line's first, or its last with nothing after it.
-fn starts_with_pair_colon(rest: &str, paired: bool) -> bool {
-    rest.strip_prefix(':').is_some_and(|after| ends_a_word(after) && (!paired || at_line_end(after)))
+/// Whether `after` a quoted text comes a pair's colon: a space, the colon,
+/// and a word ending past it.
+fn a_pair_colon_follows(after: &str) -> bool {
+    after.starts_with(char::is_whitespace) && past_spaces(after).strip_prefix(':').is_some_and(ends_a_word)
 }
 
 /// `text` past the spaces it starts with, a line's end being none.
@@ -80,7 +81,7 @@ pub(crate) struct Located {
 /// go: or the first thing wrong in it, a section's line not right.
 pub(crate) fn tokens(text: &str) -> Result<Vec<Located>, CdnfError> {
     let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
-    let mut tokenizer = Tokenizer { text, at: 0, line: 1, paired: false, tokens: Vec::new() };
+    let mut tokenizer = Tokenizer { text, at: 0, line: 1, tokens: Vec::new() };
     tokenizer.read_all()?;
     part_pairs(&mut tokenizer.tokens);
     Ok(tokenizer.tokens)
@@ -108,8 +109,6 @@ struct Tokenizer<'text> {
     at: usize,
     /// Its line, counted from 1.
     line: usize,
-    /// Whether the line read has its pair's colon already.
-    paired: bool,
     /// The tokens made so far.
     tokens: Vec<Located>,
 }
@@ -155,38 +154,40 @@ impl Tokenizer<'_> {
         }
     }
 
-    /// Whether a colon here makes a pair.
+    /// Whether a colon here makes a pair: alone, a space or the line's end
+    /// on both its sides.
     fn at_pair_colon(&self) -> bool {
-        self.peek() == Some(b':') && starts_with_pair_colon(&self.text[self.at..], self.paired)
+        self.peek() == Some(b':') && ends_a_word(&self.text[self.at + 1..]) && !self.text[..self.at].ends_with(|before: char| !before.is_whitespace())
     }
 
-    /// Whether colons here end a word, which closes a section's name.
+    /// Whether colons here, two or more, end a word, which closes a section's
+    /// name.
     fn at_closing_colons(&self) -> bool {
         let colons = self.run_of(b':');
-        colons > 0 && ends_a_word(&self.text[self.at + colons..])
+        colons >= FIRST_SECTION_COLONS && ends_a_word(&self.text[self.at + colons..])
     }
 
-    /// What comes after the closing quote of the quote here, spaces let
-    /// go: nothing if it never closes.
+    /// What comes after the closing quote of the quote here: nothing if it
+    /// never closes.
     fn after_closing_quote(&self) -> Option<&str> {
         let bytes = self.text.as_bytes();
         let mut closing = self.at + 1;
         while bytes.get(closing)? != &b'"' {
             closing += if bytes[closing] == b'\\' && bytes.get(closing + 1) == Some(&b'"') { 2 } else { 1 };
         }
-        Some(past_spaces(&self.text[closing + 1..]))
+        Some(&self.text[closing + 1..])
     }
 
-    /// Whether the quote here opens a quoted text: it closes, and a word
+    /// Whether the quote here opens a quoted text: it closes, and its line
     /// ends after it, or a pair's colon follows. Else it is text.
     fn at_quoted_element(&self) -> bool {
-        self.after_closing_quote().is_some_and(|after| ends_a_word(after) || starts_with_pair_colon(after, false))
+        self.after_closing_quote().is_some_and(|after| at_line_end(after) || a_pair_colon_follows(after))
     }
 
     /// Whether the quote here opens a quoted name: it closes, and the
     /// section's closing colons follow.
     fn at_quoted_name(&self) -> bool {
-        self.after_closing_quote().is_some_and(|after| after.starts_with(':') && ends_a_word(after.trim_start_matches(':')))
+        self.after_closing_quote().is_some_and(|after| past_spaces(after).starts_with(':') && ends_a_word(past_spaces(after).trim_start_matches(':')))
     }
 
     /// Whether the colons here, the first of their line, open a section's
@@ -198,7 +199,7 @@ impl Tokenizer<'_> {
         let line = rest.split('\n').next().unwrap_or(rest);
         let line = &line[..line.find(COMMENT_MARK).unwrap_or(line.len())];
         let closes = line.split(char::is_whitespace).any(|word| word.trim_end_matches(':').len() + FIRST_SECTION_COLONS <= word.len());
-        let quoted = Self { text: rest, at: 0, line: 1, paired: false, tokens: Vec::new() };
+        let quoted = Self { text: rest, at: 0, line: 1, tokens: Vec::new() };
         colons >= FIRST_SECTION_COLONS && (closes || rest.starts_with('"') && quoted.at_quoted_name())
     }
 
@@ -223,7 +224,7 @@ impl Tokenizer<'_> {
         let mut before = self.tokens.iter().rev().map(|located| &located.token);
         if before.next() == Some(&Token::LineEnd) {
             let on_one_line = |after: &str| !self.text[self.at..self.text.len() - after.len()].contains('\n');
-            let pairs = || self.after_closing_quote().is_some_and(|after| starts_with_pair_colon(after, false) && on_one_line(after));
+            let pairs = || self.after_closing_quote().is_some_and(|after| a_pair_colon_follows(after) && on_one_line(after));
             if matches!(before.next(), Some(Token::Quoted(_))) || pairs() {
                 return true;
             }
@@ -269,7 +270,6 @@ impl Tokenizer<'_> {
     /// the line's very start, none `indented` -- or its tokens, its dashes
     /// first, if it starts with a mark of them.
     fn read_line(&mut self, indented: bool) -> Result<(), CdnfError> {
-        self.paired = false;
         let colons = self.run_of(b':');
         if self.opens_a_section() {
             if indented {
@@ -296,13 +296,11 @@ impl Tokenizer<'_> {
                 }
                 Some(b':') if self.at_pair_colon() => {
                     self.push(Token::Colon);
-                    self.paired = true;
                     self.at += 1;
                 }
                 Some(b'"') if self.element_may_start() && self.at_quoted_element() => {
                     let opened_on = self.line;
                     let quoted = self.quoted();
-                    self.paired = false;
                     self.tokens.push(Located { token: Token::Quoted(quoted), line: opened_on });
                 }
                 Some(_) => {

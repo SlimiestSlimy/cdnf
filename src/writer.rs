@@ -26,18 +26,14 @@ use std::fmt::Display;
 const INDENTATION: &str = "    ";
 
 /// Whether `text` must be quoted to read back as it is: a quote first --
-/// one later is text -- or a byte order mark, a comment's mark in it, or a line of it empty,
-/// with spaces at an end, starting with a colon or an item's dash, two
-/// dashes alone, or
-/// with a colon that makes a pair -- `on_a_right`, on the line of its
-/// pair's colon, only one at the first line's end does.
-fn needs_quotes(text: &str, on_a_right: bool) -> bool {
+/// one later is text -- or a byte order mark, a comment's mark in it, or a
+/// line of it empty, with spaces at an end, starting with two colons or an
+/// item's dash, two dashes alone, or with a colon that makes a pair, alone
+/// between spaces.
+fn needs_quotes(text: &str) -> bool {
     let is_a_lists_mark = |line: &str| line == "--" || line.strip_prefix('-').is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
-    let makes_a_pair = |line: &str| line.ends_with(':') || line.split(':').skip(1).any(|after_colon| after_colon.starts_with(char::is_whitespace));
-    text.starts_with(['"', BYTE_ORDER_MARK]) || text.contains(COMMENT_MARK) || text.split('\n').enumerate().any(|(at, line)| {
-        let pairs = if on_a_right && at == 0 { line.ends_with(':') } else { makes_a_pair(line) };
-        line.is_empty() || line.trim() != line || line.starts_with("::") || is_a_lists_mark(line) || pairs
-    })
+    let makes_a_pair = |line: &str| line.split(char::is_whitespace).any(|word| word == ":");
+    text.starts_with(['"', BYTE_ORDER_MARK]) || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with("::") || is_a_lists_mark(line) || makes_a_pair(line))
 }
 
 /// What parts the next line from the last.
@@ -61,8 +57,6 @@ mod own {
         /// Whether the next text is a pair's left: over several lines, its last
         /// would read as a pair of its own.
         pub(super) on_a_left: bool,
-        /// Whether the next text is a pair's right, on its colon's line.
-        pub(super) after_a_colon: bool,
         /// What parts the next line from the last.
         pub(super) gap: Gap,
         /// The colons of the section open: one short of the first's before any.
@@ -181,11 +175,15 @@ impl Written {
     /// escape the closing one.
     fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
         let over_lines = std::mem::take(&mut self.on_a_left) && text.contains('\n');
-        let on_a_right = std::mem::take(&mut self.after_a_colon);
-        if !needs_quotes(text, on_a_right) && !over_lines {
+        if !needs_quotes(text) && !over_lines {
             self.text.push_str(&text.replace('\n', &format!("\n{}", INDENTATION.repeat(self.line_depth))));
             return Ok(());
         }
+        self.push_quoted(text)
+    }
+
+    /// `text` in quotes: or refused, ending in a backslash.
+    fn push_quoted(&mut self, text: &str) -> Result<(), CdnfError> {
         if text.ends_with('\\') {
             return Err(self.refusal(format!("`{text}`: a text that needs quotes can't end in a backslash")));
         }
@@ -275,7 +273,7 @@ pub struct LeftPairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), on_a_left: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0 }, state: Document }
+        Self { written: Written { text: String::new(), on_a_left: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0 }, state: Document }
     }
 }
 
@@ -365,7 +363,6 @@ impl<Then> ElementPlace for PairRight<Then> {
         match kind {
             ElementKind::Text => {
                 written.text.push(' ');
-                written.after_a_colon = true;
                 self.depth
             }
             ElementKind::Pair => {
@@ -552,7 +549,12 @@ impl<State: HoldsSections> CdnfWriter<State> {
         if name.starts_with(':') {
             self.written.text.push(' ');
         }
-        self.written.push_text(&name)?;
+        // Colons that end a word in the name would close it.
+        if name.split(char::is_whitespace).any(|word| word.ends_with("::")) || name.ends_with(':') {
+            self.written.push_quoted(&name)?;
+        } else {
+            self.written.push_text(&name)?;
+        }
         self.written.text.push_str(&colons);
         Ok(CdnfWriter { written: self.written, state: SectionElements { parent: self.state.subsections() } })
     }
