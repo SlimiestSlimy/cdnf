@@ -235,6 +235,10 @@ Right below a colon still waiting for its right, two dashes are an empty list, a
 --
 - foes : none <:-> parses to [("friends", []), ("foes", "none")]
 
+nobody :
+--
+and more text <:-> parses to ("nobody", []) and "and more text"
+
 With no list to end and no colon waiting, they are plain text.
 
 --
