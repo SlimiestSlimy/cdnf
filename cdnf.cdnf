@@ -4,8 +4,8 @@ The rules of CDNF, written in CDNF: This file parses as valid cdnf.
 ::cdnf::
 
 The Colon Dash and Newline Format is a parseable plain text format for writing by hand and for files
-that programs read and write. Its few marks are the ones people write by hand anyway, colons, dashes
-and new lines. It is made for notes and other prose written in it, for manifests and for config files.
+that programs read and write. Its few marks are close to the ones people write by hand anyway, colons,
+dashes and new lines. It is made for notes and other prose written in it, for manifests and for config files.
 
 It lets you type text as freely as it can: whatever isn't clearly one of its marks is plain text.
 
@@ -26,7 +26,7 @@ the comment mark : "<:->" <:-> parses to ("the comment mark", "<:->")
 
 There are 3 types of elements, and no data types other than text:
 - a text body
-- a pair : what comes before a colon, and the element after it
+- a pair : what comes before a colon standing alone, and the element after it
 - a list : items, each started by a dash at the beginning of a line
 
 A blank line is the explicit end of an element. Without one, an element also ends where another one
@@ -87,6 +87,8 @@ a line above
 
 Any other quote is plain text, and what follows it is read by the usual rules.
 
+"my : key": value <:-> parses to ("\"my", "key\": value")
+
 he wrote
 "hello" <:-> parses to "he wrote\n\"hello\""
 
@@ -123,11 +125,18 @@ title : Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
 
 error : "foo.txt": no such file <:-> parses to ("error", "\"foo.txt\": no such file")
 
+Some prose has colons standing alone too, like a ratio of 3 to 1 written with one, or anything in French.
+It needs quotes, or it is a pair.
+
 A line can have several, each pairs the element before it with everything after it.
 
 server : ports :
 - 80
 - 443 <:-> parses to ("server", ("ports", ["80", "443"]))
+
+With nothing between two of them, the right of the first is empty, and the second pairs that pair.
+
+a : : b <:-> parses to (("a", ""), "b")
 
 The right is the next element, whatever it is and however far below. It is only empty by itself at the
 end of a document, before a section header, or before another pair's colon.
@@ -168,6 +177,10 @@ two lines
 left : right
 : another right <:-> parses to (("left", "right"), "another right")
 
+On one line it would be the other way around.
+
+left : right : another right <:-> parses to ("left", ("right", "another right"))
+
 - red
 - green
 : both: colors <:-> parses to (["red", "green"], "both: colors")
@@ -189,8 +202,9 @@ With no element on that line the item is an empty text, a dash never takes what 
 - one
 -
 - three
+- : an empty left
 -<:-> empty as well
-not an item <:-> parses to ["one", "", "three", ""] and "not an item"
+not an item <:-> parses to ["one", "", "three", ("", "an empty left"), ""] and "not an item"
 
 Any other dash is plain text, like the ones in -5, --flag, ---, -- Oscar Wilde or after a colon.
 
