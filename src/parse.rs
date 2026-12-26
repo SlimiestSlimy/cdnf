@@ -91,12 +91,6 @@ impl Parser {
         }
     }
 
-    /// Whether a colon comes after the token next, line ends between let be.
-    fn a_colon_follows(&self) -> bool {
-        let mut after = self.tokens[self.next + 1..].iter().map(|located| &located.token);
-        after.find(|token| !matches!(token, Token::LineEnd | Token::BlankLine)) == Some(&Token::Colon)
-    }
-
     /// Whether a colon comes next, past the line ends before it.
     fn colon_next(&mut self) -> bool {
         self.skip_line_ends();
@@ -104,8 +98,7 @@ impl Parser {
     }
 
     /// The next element, line ends before it let be: a list, a quoted
-    /// text, a text body, an empty list if two dashes and then a colon come, or an
-    /// empty text if a colon comes first -- paired
+    /// text, a text body or an empty text if a colon comes first -- paired
     /// with the element after it if a colon follows.
     fn element(&mut self) -> Result<Element, CdnfError> {
         self.depth += 1;
@@ -123,11 +116,6 @@ impl Parser {
             None | Some(Token::SectionHeader { .. }) => unreachable!("elements stop at them, pairs and items check"),
             Some(Token::Colon) => Element::Text(String::new()),
             Some(Token::Dash) => return self.list(),
-            Some(Token::ListEnd) if self.a_colon_follows() => {
-                self.next += 1;
-                self.skip_line_ends();
-                Element::List(Vec::new())
-            }
             Some(Token::Quoted(_)) => {
                 let Some(Token::Quoted(quoted)) = self.take() else { unreachable!("peeked") };
                 Element::Text(quoted)
@@ -142,8 +130,8 @@ impl Parser {
         self.pair_of(first)
     }
 
-    /// `left` paired with the next element: an empty list if two dashes
-    /// come, an empty text if nothing does. The pair is the left of another
+    /// `left` paired with the next element: an empty text if none comes, or
+    /// two dashes that end the list around it. The pair is the left of another
     /// if its right is a list that two dashes ended, and a colon comes next.
     fn pair_of(&mut self, mut left: Element) -> Result<Element, CdnfError> {
         loop {
@@ -152,10 +140,7 @@ impl Parser {
             self.height = 1;
             let right = match self.peek() {
                 None | Some(Token::SectionHeader { .. } | Token::Colon) => Element::Text(String::new()),
-                Some(Token::ListEnd) => {
-                    self.next += 1;
-                    Element::List(Vec::new())
-                }
+                Some(Token::ListEnd) if self.open_lists > 0 => Element::Text(String::new()),
                 Some(_) => self.element()?,
             };
             let right_is_list = matches!(right, Element::List(_));

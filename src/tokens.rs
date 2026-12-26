@@ -52,8 +52,8 @@ pub(crate) enum Token {
     },
     /// A dash at a line's start: an item opens.
     Dash,
-    /// Two dashes alone on a line: a list ends, or is empty after a colon
-    /// still waiting for its right. With neither there, they are text.
+    /// Two dashes alone on a line: a list ends. With none there, they are
+    /// text.
     ListEnd,
     /// A colon that makes a pair.
     Colon,

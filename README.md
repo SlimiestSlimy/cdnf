@@ -169,7 +169,7 @@ With nothing between two of them, the right of the first is empty, and the secon
 a : : b <:-> parses to (("a", ""), "b")
 
 The right is the next element, whatever it is and however far below. It is only empty by itself at the
-end of a document, before a section header, or before another pair's colon.
+end of a document, before a section header, before another pair's colon, or where the list around it ends.
 
 a key :
 : another right <:-> parses to (("a key", ""), "another right")
@@ -272,27 +272,23 @@ of the item above it if that one still waits for its right.
 - name : Ann
   age : 3 <:-> parses to [("name", "Ann")] and ("age", "3")
 
-Right below a colon still waiting for its right, two dashes are an empty list, and end no other.
-
-- friends :
---
-- foes : none <:-> parses to [("friends", []), ("foes", "none")]
-
-nobody :
---
-and more text <:-> parses to ("nobody", []) and "and more text"
-
-Right above a line starting with a colon, they are an empty list as well, if there is no list to end.
-
---
-:
-- a
-- b <:-> parses to ([], ["a", "b"])
-
-Otherwise they are plain text.
+With no list to end, they are plain text.
 
 --
 Bob <:-> parses to "--\nBob"
+
+There are no empty lists. A list has an item at the least, which can be empty.
+
+- friends :
+    - ""
+    --
+- foes :
+--
+no list left <:-> parses to [("friends", [""]), ("foes", "")] and "no list left"
+
+nobody :
+--
+Bob <:-> parses to ("nobody", "--\nBob")
 
 A list whose last item holds a list needs its own two dashes, or the colon pairs only that item.
 
@@ -321,13 +317,6 @@ a key :
     --
   : the pair's right
 - next <:-> parses to [(("a key", ["inner"]), "the pair's right"), "next"]
-
-It pairs a pair with an empty list the same way.
-
-- a key :
-  --
-  : the pair's right
-- next <:-> parses to [(("a key", []), "the pair's right"), "next"]
 
 With no list around it, an item after the two dashes starts a new list. With nothing holding it, a colon
 pairs the list itself.

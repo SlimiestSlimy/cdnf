@@ -90,11 +90,8 @@ mod own {
     pub enum ListEnd {
         /// Its two dashes.
         Dashes,
-        /// Its two dashes, which can come right after the colon before it: it
-        /// may be empty.
-        DashesOrEmpty,
         /// The colon of the pair it is the left of, after its two dashes if
-        /// it is empty or its last item ends in a list.
+        /// its last item ends in a list.
         Colon,
         /// The colon alone, its pair another's right: after two dashes, the
         /// colon would pair that other.
@@ -234,8 +231,8 @@ pub struct SectionSubsections<Parent> {
     parent: Parent,
 }
 
-/// A list of no item yet: only a pair's right may stay one.
-pub struct EmptyList<Then> {
+/// A list of no item yet: it can only end once it has one.
+pub struct NewList<Then> {
     /// The steps its items are in.
     depth: usize,
     /// What it ends with.
@@ -335,7 +332,7 @@ fn open_item(written: &mut Written, depth: usize) -> usize {
     depth
 }
 
-impl<Then> ElementPlace for EmptyList<Then> {
+impl<Then> ElementPlace for NewList<Then> {
     type After = List<Then>;
     fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
         open_item(written, self.depth)
@@ -394,9 +391,6 @@ impl<Then> ElementPlace for PairRight<Then> {
     fn after(self) -> Then {
         self.then
     }
-    fn list_end(&self) -> ListEnd {
-        ListEnd::DashesOrEmpty
-    }
     fn left_list_end(&self) -> ListEnd {
         ListEnd::ColonAlone
     }
@@ -410,9 +404,6 @@ impl<Then> ElementPlace for LeftPairRight<Then> {
     }
     fn after(self) -> Then {
         self.then
-    }
-    fn list_end(&self) -> ListEnd {
-        ListEnd::DashesOrEmpty
     }
 }
 
@@ -450,7 +441,7 @@ impl<Parent> HoldsTexts for SectionElements<Parent> {
     }
 }
 
-impl<Then> HoldsTexts for EmptyList<Then> {
+impl<Then> HoldsTexts for NewList<Then> {
     type PairRightHere = PairRight<List<Then>>;
     fn pair_right_here(self, depth: usize, left: ElementKind) -> PairRight<List<Then>> {
         pair_right_after(self, depth, left)
@@ -491,24 +482,10 @@ impl<Then> HoldsLists for LeftPairRight<Then> {}
 
 impl<Place: HoldsLists> CdnfWriter<Place> {
     /// A list: its first item next.
-    pub fn list(mut self) -> CdnfWriter<EmptyList<Place::After>> {
+    pub fn list(mut self) -> CdnfWriter<NewList<Place::After>> {
         let depth = self.state.open(&mut self.written, ElementKind::List);
         let end = self.state.list_end();
-        CdnfWriter { written: self.written, state: EmptyList { depth, end, then: self.state.after() } }
-    }
-}
-
-impl<Then> CdnfWriter<EmptyList<Then>> {
-    /// The list ended, empty. Or refused, the format having no way to write
-    /// it: outside of a pair, or on the left of one that is another's right.
-    pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
-        match self.state.end {
-            ListEnd::DashesOrEmpty | ListEnd::Colon => {}
-            ListEnd::Dashes => return Err(self.written.refusal("an empty list outside of a pair can't be written".to_string())),
-            ListEnd::ColonAlone => return Err(self.written.refusal("an empty list on the left of a pair that is another's right can't be written".to_string())),
-        }
-        self.written.push_list_end(self.state.depth);
-        Ok(CdnfWriter { written: self.written, state: self.state.then })
+        CdnfWriter { written: self.written, state: NewList { depth, end, then: self.state.after() } }
     }
 }
 

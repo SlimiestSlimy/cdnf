@@ -512,45 +512,41 @@ fn every_left_is_written_back() -> Result<(), CdnfError> {
     Ok(())
 }
 
-/// Lists on a left, empty or ending in a list, are written back.
+/// Lists on a left, ending in a list or not, are written back.
 #[test]
 fn lists_on_a_left_are_written_back() -> Result<(), CdnfError> {
-    let empty = || list(Vec::new());
+    let one = || list(vec![text("")]);
     let written = CdnfWriter::new()
-        .pair().list().end_list()?.text("z")
-        .pair().list().end_list()?.list().end_list()?
-        .pair().list().pair().text("a").list().end_list()?.end_list()?.text("z")
+        .pair().list().text("").end_list()?.text("z")
+        .pair().list().text("").end_list()?.list().text("").end_list()?
+        .pair().list().pair().text("a").list().text("").end_list()?.end_list()?.text("z")
         .pair().list().text("a").pair().text("b").list().text("c").end_list()?.end_list()?.list().text("z").end_list()?
-        .pair().pair().list().end_list()?.list().text("y").end_list()?.text("z")
-        .section("s")?.pair().list().end_list()?.text("z").end_section()
+        .pair().pair().list().text("").end_list()?.list().text("y").end_list()?.text("z")
+        .section("s")?.pair().list().text("").end_list()?.text("z").end_section()
         .finish();
     let read = cdnf::parse(&written).expect(&written);
     let expected = [
-        pair(empty(), text("z")),
-        pair(empty(), empty()),
-        pair(list(vec![pair(text("a"), empty())]), text("z")),
+        pair(one(), text("z")),
+        pair(one(), one()),
+        pair(list(vec![pair(text("a"), one())]), text("z")),
         pair(list(vec![text("a"), pair(text("b"), list(vec![text("c")]))]), list(vec![text("z")])),
-        pair(pair(empty(), list(vec![text("y")])), text("z")),
+        pair(pair(one(), list(vec![text("y")])), text("z")),
     ];
     assert_eq!(read.elements, expected, "{written}");
-    assert_eq!(read.sections[0].elements, [pair(empty(), text("z"))], "{written}");
+    assert_eq!(read.sections[0].elements, [pair(one(), text("z"))], "{written}");
     Ok(())
 }
 
 /// What the format has no way to write is refused where the list ends.
 #[test]
 fn what_no_colon_can_reach_is_refused() -> Result<(), CdnfError> {
-    assert!(CdnfWriter::new().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k").pair().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k").pair().pair().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k").pair().list().pair().text("a").list().end_list()?.end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k").pair().list().pair().text("a").list().text("").end_list()?.end_list().is_err());
     assert!(CdnfWriter::new().pair().text("k").pair().list().pair().text("a").list().text("x").end_list()?.end_list().is_err());
     Ok(())
 }
 
 /// Two dashes alone on a line end the innermost list and hold nothing. With
-/// none to end, they are an empty list below a colon that waits, or as an
-/// element of their own right before one; with neither there, text.
+/// none to end, they are text.
 #[test]
 fn two_dashes_end_a_list() {
     let a = || pair(text("a"), list(vec![text("x")]));
@@ -559,18 +555,19 @@ fn two_dashes_end_a_list() {
     assert_eq!(elements("- c :\n- a :\n- x\n--\n--\n- b\n"), [list(vec![pair(text("c"), list(vec![a()])), text("b")])]);
     assert_eq!(elements("- x\n  y\n--\n\"z\"\n"), [list(vec![text("x\ny")]), text("z")]);
     assert_eq!(elements("- x\n--\nz\n"), [list(vec![text("x")]), text("z")]);
-    let empty = || pair(text("a"), list(Vec::new()));
-    assert_eq!(elements("a :\n--\n"), [empty()]);
-    assert_eq!(elements("a :\n\n--\n: z\n"), [pair(empty(), text("z"))]);
-    assert_eq!(elements("- a :\n--\n- b\n"), [list(vec![empty(), text("b")])]);
-    assert_eq!(elements("- a :\n--\n--\n- b\n"), [list(vec![empty()]), list(vec![text("b")])]);
-    let left = || pair(list(Vec::new()), list(vec![text("x")]));
-    assert_eq!(elements("--\n:\n- x\n"), [left()]);
-    assert_eq!(elements("b\n\n-- <:-> a comment\n\n:\n\n- x\n"), [text("b"), left()]);
-    assert_eq!(elements("- b\n--\n--\n:\n- x\n"), [list(vec![text("b")]), left()]);
-    assert_eq!(elements("--\n:\n--\n: z\n"), [pair(pair(list(Vec::new()), list(Vec::new())), text("z"))]);
+    let empty = || pair(text("a"), text(""));
+    assert_eq!(elements("- a :\n--\n- b\n"), [list(vec![empty()]), list(vec![text("b")])]);
+    assert_eq!(elements("- a :\n\n--\nb\n"), [list(vec![empty()]), text("b")]);
+    assert_eq!(elements("- c :\n- a :\n--\n- b\n"), [list(vec![pair(text("c"), list(vec![empty()])), text("b")])]);
+    assert_eq!(elements("- a :\n--\n: z\n"), [pair(list(vec![empty()]), text("z"))]);
+    assert_eq!(elements("a :\n--\n"), [pair(text("a"), text("--"))]);
+    assert_eq!(elements("a :\n--\n: z\n"), [pair(pair(text("a"), text("--")), text("z"))]);
+    assert_eq!(elements("--\n:\n- x\n"), [pair(text("--"), list(vec![text("x")]))]);
+    for one in ["- \"\"\n", "-\n"] {
+        assert_eq!(elements(one), [list(vec![text("")])]);
+    }
     assert_eq!(elements("a\n--\n: z\n"), [pair(text("a\n--"), text("z"))]);
-    assert_eq!(elements("- x\n:\n--\n"), [pair(list(vec![text("x")]), list(Vec::new()))]);
+    assert_eq!(elements("- x\n:\n--\n"), [pair(list(vec![text("x")]), text("--"))]);
     assert_eq!(elements("a : --\n- --\n"), [pair(text("a"), text("--")), list(vec![text("--")])]);
     assert_eq!(elements("Regards,\n--\nBob\n"), [text("Regards,\n--\nBob")]);
     assert_eq!(elements("--\n"), [text("--")]);
@@ -581,14 +578,14 @@ fn two_dashes_end_a_list() {
     assert_eq!(elements("- x\n-- a : b\n"), [list(vec![text("x")]), pair(text("-- a"), text("b"))]);
 }
 
-/// Empty lists on a pair's right, and lists ending on any item, written,
+/// Lists of an empty item, and lists ending on any item, written,
 /// read back as built.
 #[test]
 fn every_list_end_is_written_back() -> Result<(), CdnfError> {
-    let empty = |key: &str| pair(text(key), list(Vec::new()));
+    let empty = |key: &str| pair(text(key), list(vec![text("")]));
     let written = CdnfWriter::new()
-        .list().pair().text("a").list().end_list()?.pair().text("b").list().end_list()?.end_list()?
-        .list().pair().pair().text("a").list().end_list()?.text("z").end_list()?
+        .list().pair().text("a").list().text("").end_list()?.pair().text("b").list().text("").end_list()?.end_list()?
+        .list().pair().pair().text("a").list().text("").end_list()?.text("z").end_list()?
         .list().pair().text("k").pair().pair().text("a").list().text("x").end_list()?.text("z").end_list()?
         .finish();
     let expected = [
