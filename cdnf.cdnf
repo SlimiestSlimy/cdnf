@@ -7,6 +7,8 @@ The Colon Dash and Newline Format is a parseable plain text format for writing b
 that programs read and write. Its few marks are the ones people write by hand anyway, colons, dashes
 and new lines.
 
+It lets you type text as freely as it can: whatever isn't clearly one of its marks is plain text.
+
 It is not a drop in replacement for any other format, and prose is not guaranteed to parse, or to parse
 the way it was meant.
 
@@ -27,7 +29,7 @@ clearly starts.
 
 Only colons and dashes reach over blank lines:
 - a pair with nothing after its colon waits for its right, so an empty right is typed as ""
-- a list goes on with its next item
+- a list goes on with its next item, or ends at its two dashes
 - a pair's colon starting a line pairs the element above it
 
 Elements can nest 1000 levels deep at the most, anything deeper is a parse error.
@@ -80,7 +82,7 @@ Only a text that would otherwise read as something else needs quotes, one that:
 - is empty
 - holds a comment mark or a colon that would make a pair
 - starts with a quote that would open a quoted text
-- has a line starting like a list item or a section header
+- has a line starting like a list item or a section header, or of two dashes alone
 - has an empty line inside, or a line with spaces at its start or end
 
 
@@ -146,14 +148,14 @@ left : right
 
 ::::lists::::
 
-A list item is a line of any spaces, one or two dashes, at least one space, and a text body or a pair.
+A list item is a line of any spaces, a dash, at least one space, and a text body or a pair.
 With no element on that line the item is an empty text, a dash never takes what is below it.
 
 - one
 -
 - three <:-> parses to ["one", "", "three"]
 
-Any other dash is plain text, like the ones in -5, --flag, --- or after a colon.
+Any other dash is plain text, like the ones in -5, --flag, ---, -- Oscar Wilde or after a colon.
 
 left: - right <:-> parses to ("left", "- right")
 
@@ -168,19 +170,29 @@ likes:
 age: 12 <:-> parses to two pairs, ("likes", ["trains", "maps\nof any size"]) and ("age", "12")
 
 Indentation means nothing, so lists nest only through a pair's colon, which takes all the items after it.
-Two dashes mark a list's last item, what follows then belongs to whatever holds that list.
+Two dashes alone on a line end the innermost list and hold nothing, what follows then belongs to
+whatever holds that list.
 
 - Bob:
     - age: 12
-    -- job: cook
+    - job: cook
+    --
 - Ann:
     - age: 9 <:-> parses to [("Bob", [("age", "12"), ("job", "cook")]), ("Ann", [("age", "9")])]
 
-With one dash before job, Ann would be an item of Bob's list. And a pair with no dash is only part
+Without the two dashes, Ann would be an item of Bob's list. And a pair with no dash is only part
 of the item above it if that one still waits for its right.
 
 - name: Ann
   age: 3 <:-> parses to the list [("name", "Ann")] and the pair ("age", "3")
+
+Right below a colon still waiting for its right, two dashes are an empty list, and end no other.
+
+- friends:
+--
+- foes: none <:-> parses to [("friends", []), ("foes", "none")]
+
+With no list to end and no colon waiting, they are plain text.
 
 A colon starting a line follows the two dashes too.
 
@@ -191,10 +203,11 @@ a key :
 
 a key :
 - inner one
--- inner two
+- inner two
+--
 : the pair's right <:-> parses to (("a key", ["inner one", "inner two"]), "the pair's right")
 
-With no list around it, an item after its two dashes starts a new list. With nothing holding it, a colon
+With no list around it, an item after the two dashes starts a new list. With nothing holding it, a colon
 pairs the list itself.
 
 everything at once :
@@ -204,9 +217,11 @@ everything at once :
   on two lines
 -       spaced out       :       xd
 - two deep :
-    -- one deep :
+    - one deep :
         - c1
-        -- c2
+        - c2
+        --
+    --
 - back after two lists ended at once
 
 
@@ -236,7 +251,8 @@ The elements before any section are the document's own.
 Tabs and any other blank characters are spaces, and any run of empty lines is one blank line.
 Around a colon or after a dash, many spaces are the same as one	:	so tabs work too
 
-A carriage return before a newline is part of it outside quotes, and a byte order mark at a file's start is nothing.
+A carriage return before a newline is part of it, also in quotes, and a byte order mark at a file's start
+is nothing.
 
 A comment can start anywhere outside quotes. It is treated as non existent, and so is a line holding only
 a comment.

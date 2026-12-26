@@ -81,27 +81,26 @@ fn text_needs_no_quotes() {
 }
 
 /// A colon starting the line after a list: it ends a list still going on
-/// and pairs it, or passes those ended by their last item to the pair that
-/// holds them.
+/// and pairs it, or the pair that holds it after its two dashes.
 #[test]
 fn a_colon_after_a_list_pairs_it() {
     let inner = || list(vec![text("x"), text("y")]);
     assert_eq!(elements("- x\n- y\n: z\n"), [pair(inner(), text("z"))]);
     assert_eq!(elements("- x\n- y\n:\n\nz\n"), [pair(inner(), text("z"))]);
     assert_eq!(elements("- x\n- y\n\n\n: z\n"), [pair(inner(), text("z"))]);
-    assert_eq!(elements("a :\n- x\n-- y\n\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
+    assert_eq!(elements("a :\n- x\n- y\n--\n\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
     assert_eq!(elements("- x\n      : z\n"), [pair(list(vec![text("x")]), text("z"))]);
     assert_eq!(elements("a :\n- x\n- y\n: z\n"), [pair(text("a"), pair(inner(), text("z")))]);
-    assert_eq!(elements("a :\n- x\n-- y\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
-    assert_eq!(elements("- a :\n    -- b :\n        -- c\n: z\n- d\n"), [list(vec![pair(pair(text("a"), list(vec![pair(text("b"), list(vec![text("c")]))])), text("z")), text("d")])]);
+    assert_eq!(elements("a :\n- x\n- y\n--\n: z\n"), [pair(pair(text("a"), inner()), text("z"))]);
+    assert_eq!(elements("- a :\n    - b :\n        - c\n        --\n    --\n: z\n- d\n"), [list(vec![pair(pair(text("a"), list(vec![pair(text("b"), list(vec![text("c")]))])), text("z")), text("d")])]);
     assert_eq!(elements("- a : b\n: z\n"), [pair(list(vec![pair(text("a"), text("b"))]), text("z"))]);
     assert_eq!(elements("- x\n- y\n<:-> a comment is no line\n: z\n"), [pair(inner(), text("z"))]);
     assert_eq!(elements("- x\n- y\n:<:-> a comment\nz\n"), [pair(inner(), text("z"))]);
     assert_eq!(elements("- x\n  on two lines\n- y\n: z\n"), [pair(list(vec![text("x\non two lines"), text("y")]), text("z"))]);
     assert_eq!(elements("- \"x\"\n- \"y\"\n: \"z\"\n"), [pair(inner(), text("z"))]);
-    assert_eq!(elements("a : b :\n-- x\n: z\n"), [pair(text("a"), pair(pair(text("b"), list(vec![text("x")])), text("z")))]);
+    assert_eq!(elements("a : b :\n- x\n--\n: z\n"), [pair(text("a"), pair(pair(text("b"), list(vec![text("x")])), text("z")))]);
     assert_eq!(elements("- x\n: - y\n"), [pair(list(vec![text("x")]), text("- y"))]);
-    assert_eq!(elements("- x\n:\n- y\n-- z\n\nafter\n"), [pair(list(vec![text("x")]), list(vec![text("y"), text("z")])), text("after")]);
+    assert_eq!(elements("- x\n:\n- y\n- z\n--\n\nafter\n"), [pair(list(vec![text("x")]), list(vec![text("y"), text("z")])), text("after")]);
     assert_eq!(elements("- x\n: a : b\n"), [pair(list(vec![text("x")]), text("a : b"))]);
 }
 
@@ -113,7 +112,7 @@ fn a_colon_starting_a_line_pairs_what_came_before() {
     assert_eq!(elements("on two\nlines\n: right\n"), [pair(text("on two\nlines"), text("right"))]);
     assert_eq!(elements("a : b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
     assert_eq!(elements("\"a\"\n: b\n"), [pair(text("a"), text("b"))]);
-    assert_eq!(elements("- x\n-- y\n: z\n"), [pair(list(vec![text("x"), text("y")]), text("z"))]);
+    assert_eq!(elements("- x\n- y\n--\n: z\n"), [pair(list(vec![text("x"), text("y")]), text("z"))]);
     assert_eq!(elements("a\n: b\n: c\n\nd\n: e\n"), [pair(pair(text("a"), text("b")), text("c")), pair(text("d"), text("e"))]);
 }
 
@@ -187,7 +186,7 @@ fn what_the_reviews_found() {
     assert_eq!(elements("on\n\"two\": lines\n"), [text("on"), pair(text("two"), text("lines"))]);
     assert_eq!(elements("a: b\n\"c\" d\n"), [pair(text("a"), text("b\n\"c\" d"))]);
     assert_eq!(elements("a: b\n\"c\nd\": e\n"), [pair(text("a"), text("b\n\"c")), pair(text("d\""), text("e"))]);
-    assert_eq!(elements("- a\n-<:-> a comment\n--<:->\n"), [list(vec![text("a"), text(""), text("")])]);
+    assert_eq!(elements("- a\n-<:-> a comment\n--<:->\n- b\n"), [list(vec![text("a"), text("")]), list(vec![text("b")])]);
 }
 
 /// Every short name is written so that it reads back, or refused.
@@ -262,7 +261,6 @@ fn a_left_with_nothing_before_the_colon_is_an_empty_text() {
 fn an_item_with_no_element_is_an_empty_text() {
     assert_eq!(elements("- a\n-\n- b\n"), [list(vec![text("a"), text(""), text("b")])]);
     assert_eq!(elements("-\nnot its item\n"), [list(vec![text("")]), text("not its item")]);
-    assert_eq!(elements("--\n"), [list(vec![text("")])]);
     assert_eq!(elements("- <:-> a comment\n"), [list(vec![text("")])]);
     assert_eq!(elements("-"), [list(vec![text("")])]);
     assert_eq!(elements("-\n: z\n"), [pair(list(vec![text("")]), text("z"))]);
@@ -376,19 +374,75 @@ fn every_left_is_written_back() -> Result<(), CdnfError> {
 /// What the format has no way to write is refused where the list ends.
 #[test]
 fn what_no_colon_can_reach_is_refused() -> Result<(), CdnfError> {
-    let left_pair_last = CdnfWriter::new().list().pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list();
-    assert!(left_pair_last.is_err());
-    let left_pair_deep_in_the_last = CdnfWriter::new().list().pair().text("k")?.pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list();
-    assert!(left_pair_deep_in_the_last.is_err());
+    assert!(CdnfWriter::new().list().end_list().is_err());
+    assert!(CdnfWriter::new().pair().list().end_list().is_err());
+    let left_list_ending_in_an_empty_one = CdnfWriter::new().pair().list().pair().text("a")?.list().end_list()?.end_list();
+    assert!(left_list_ending_in_an_empty_one.is_err());
     let left_list_ending_in_a_list = CdnfWriter::new().pair().list().pair().text("a")?.list().text("x")?.end_list()?.end_list();
     assert!(left_list_ending_in_a_list.is_err());
+    Ok(())
+}
+
+/// Two dashes alone on a line end the innermost list and hold nothing. Below
+/// a colon that waits, they are an empty list; with neither there, text.
+#[test]
+fn two_dashes_end_a_list() {
+    let a = || pair(text("a"), list(vec![text("x")]));
+    assert_eq!(elements("- a:\n    - x\n    --\n- b\n"), [list(vec![a(), text("b")])]);
+    assert_eq!(elements("- a:\n- x\n\n-- <:-> a comment\n\n- b\n--\n- c\n"), [list(vec![a(), text("b")]), list(vec![text("c")])]);
+    assert_eq!(elements("- c:\n- a:\n- x\n--\n--\n- b\n"), [list(vec![pair(text("c"), list(vec![a()])), text("b")])]);
+    assert_eq!(elements("- x\n  y\n--\n\"z\"\n"), [list(vec![text("x\ny")]), text("z")]);
+    assert_eq!(elements("- x\n--\nz\n"), [list(vec![text("x")]), text("z")]);
+    let empty = || pair(text("a"), list(Vec::new()));
+    assert_eq!(elements("a:\n--\n"), [empty()]);
+    assert_eq!(elements("a:\n\n--\n: z\n"), [pair(empty(), text("z"))]);
+    assert_eq!(elements("- a:\n--\n- b\n"), [list(vec![empty(), text("b")])]);
+    assert_eq!(elements("- a:\n--\n--\n- b\n"), [list(vec![empty()]), list(vec![text("b")])]);
+    assert_eq!(elements("- x\n:\n--\n"), [pair(list(vec![text("x")]), list(Vec::new()))]);
+    assert_eq!(elements("a: --\n- --\n"), [pair(text("a"), text("--")), list(vec![text("--")])]);
+    assert_eq!(elements("Regards,\n--\nBob\n"), [text("Regards,\n--\nBob")]);
+    assert_eq!(elements("--\n"), [text("--")]);
+    assert_eq!(elements("--\n: z\n"), [pair(text("--"), text("z"))]);
+    assert_eq!(elements("- x\n\nBob\n--\n"), [list(vec![text("x")]), text("Bob\n--")]);
+    assert_eq!(elements("To be.\n-- Oscar Wilde\n"), [text("To be.\n-- Oscar Wilde")]);
+    assert_eq!(elements("- x\n-- a: b\n"), [list(vec![text("x")]), pair(text("-- a"), text("b"))]);
+}
+
+/// Empty lists on a pair's right, and lists ending on any item, written,
+/// read back as built.
+#[test]
+fn every_list_end_is_written_back() -> Result<(), CdnfError> {
+    let empty = |key: &str| pair(text(key), list(Vec::new()));
+    let written = CdnfWriter::new()
+        .list().pair().text("a")?.list().end_list()?.pair().text("b")?.list().end_list()?.end_list()?
+        .list().pair().pair().text("a")?.list().end_list()?.text("z")?.end_list()?
+        .list().pair().text("k")?.pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list()?
+        .finish();
+    let expected = [
+        list(vec![empty("a"), empty("b")]),
+        list(vec![pair(empty("a"), text("z"))]),
+        list(vec![pair(text("k"), pair(pair(text("a"), list(vec![text("x")])), text("z")))]),
+    ];
+    assert_eq!(elements(&written), expected, "{written}");
+    assert_eq!(CdnfWriter::new().list().pair().text("Bob")?.list().text("x")?.end_list()?.text("Ann")?.end_list()?.finish(), "- Bob :\n    - x\n    --\n- Ann\n--\n");
+    Ok(())
+}
+
+/// A line's end is the same in quotes and out of them, whatever the file's
+/// line ends are.
+#[test]
+fn carriage_returns_are_part_of_a_line_end() -> Result<(), CdnfError> {
+    let file = "a: \"b: c\n\nd\"\n- e\n  f\n";
+    assert_eq!(elements(file), elements(&file.replace('\n', "\r\n")));
+    assert_eq!(elements("\"a\rb\"\n"), [text("a\rb")]);
+    assert_eq!(elements(&CdnfWriter::new().text("a\r\nb: c")?.finish()), [text("a\nb: c")]);
     Ok(())
 }
 
 /// Texts that look like marks, written, read back as they are.
 #[test]
 fn awkward_texts_are_written_back() -> Result<(), CdnfError> {
-    for each in ["", "- a", "-- a", "-", "--", "a: b", "a:", ":a", ":)", ": a", ":", "::", "::a", "12:54", "-5", "\"a", "a\"b", "<:->", "a<:->b", " a", "a\n\nb", "a\n- b", "a\n: b", "\\\"", "#ff8800"] {
+    for each in ["", "- a", "-- a", "-", "--", "a: b", "a:", ":a", ":)", ": a", ":", "::", "::a", "12:54", "-5", "\"a", "a\"b", "<:->", "a<:->b", " a", "a\n\nb", "a\n- b", "a\n: b", "\\\"", "#ff8800", "\u{feff}", "\u{feff}a", "a\n--", "a\n-- b"] {
         let written = CdnfWriter::new().text(each)?.finish();
         assert_eq!(elements(&written), [text(each)], "{written}");
     }

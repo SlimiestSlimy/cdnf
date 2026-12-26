@@ -10,7 +10,7 @@ const DEEPEST_NESTING: usize = 1000;
 
 /// `text` read as a document: or the first thing wrong in it.
 pub fn parse(text: &str) -> Result<Document, CdnfError> {
-    let mut parser = Parser { tokens: tokens(text)?, next: 0, depth: 0 };
+    let mut parser = Parser { tokens: tokens(text)?, next: 0, depth: 0, open_lists: 0 };
     let elements = parser.elements()?;
     let sections = parser.sections(FIRST_SECTION_COLONS)?;
     debug_assert!(parser.peek().is_none(), "every section read, every token read");
@@ -25,6 +25,8 @@ struct Parser {
     next: usize,
     /// How deep the element being read is.
     depth: usize,
+    /// The lists being read, each inside the one before.
+    open_lists: usize,
 }
 
 impl Parser {
@@ -71,11 +73,11 @@ impl Parser {
             if matches!(self.peek(), None | Some(Token::SectionHeader { .. })) {
                 return Ok(elements);
             }
-            let (mut element, depth) = (self.element(false)?, self.depth);
+            let (mut element, depth) = (self.element()?, self.depth);
             while self.colon_next() {
                 self.next += 1;
                 self.nest()?;
-                element = self.pair_of(element, false)?;
+                element = self.pair_of(element)?;
             }
             self.depth = depth;
             elements.push(element);
@@ -90,94 +92,107 @@ impl Parser {
 
     /// The next element, line ends before it let be: a list, a quoted
     /// text, a text body or an empty text if a colon comes first -- paired
-    /// with the element after it if a
-    /// colon follows. In a list's last item, `leaves_colons`: a colon
-    /// next passes the list that ends here.
-    fn element(&mut self, leaves_colons: bool) -> Result<Element, CdnfError> {
+    /// with the element after it if a colon follows.
+    fn element(&mut self) -> Result<Element, CdnfError> {
         self.nest()?;
-        let element = self.element_here(leaves_colons);
+        let element = self.element_here();
         self.depth -= 1;
         element
     }
 
     /// The next element, a level in.
-    fn element_here(&mut self, leaves_colons: bool) -> Result<Element, CdnfError> {
+    fn element_here(&mut self) -> Result<Element, CdnfError> {
         self.skip_line_ends();
         let first = match self.peek() {
             None | Some(Token::SectionHeader { .. }) => unreachable!("elements stop at them, pairs and items check"),
             Some(Token::Colon) => Element::Text(String::new()),
-            Some(Token::Dash | Token::LastDash) => return self.list(),
+            Some(Token::Dash) => return self.list(),
             Some(Token::Quoted(_)) => {
                 let Some(Token::Quoted(quoted)) = self.take() else { unreachable!("peeked") };
                 Element::Text(quoted)
             }
-            Some(Token::Text(_)) => self.text_body(),
+            Some(Token::Text(_) | Token::ListEnd) => self.text_body(),
             Some(Token::LineEnd | Token::BlankLine) => unreachable!("line ends skipped"),
         };
         if self.peek() != Some(&Token::Colon) {
             return Ok(first);
         }
         self.next += 1;
-        self.pair_of(first, leaves_colons)
+        self.pair_of(first)
     }
 
-    /// `left` paired with the next element, an empty text if no text or
-    /// list comes -- and the pair the left of
-    /// another, if that element is a list that ended by its last item, and
-    /// a colon next passed it, unless `leaves_colons`.
-    fn pair_of(&mut self, left: Element, leaves_colons: bool) -> Result<Element, CdnfError> {
+    /// `left` paired with the next element: an empty list if two dashes
+    /// come, an empty text if nothing does. The pair is the left of another
+    /// if its right is a list that two dashes ended, and a colon comes next.
+    fn pair_of(&mut self, left: Element) -> Result<Element, CdnfError> {
         self.skip_line_ends();
-        let nothing_right = matches!(self.peek(), None | Some(Token::SectionHeader { .. } | Token::Colon));
-        let right = if nothing_right { Element::Text(String::new()) } else { self.element(leaves_colons)? };
+        let right = match self.peek() {
+            None | Some(Token::SectionHeader { .. } | Token::Colon) => Element::Text(String::new()),
+            Some(Token::ListEnd) => {
+                self.next += 1;
+                Element::List(Vec::new())
+            }
+            Some(_) => self.element()?,
+        };
         let right_is_list = matches!(right, Element::List(_));
         let pair = Element::Pair(Box::new(left), Box::new(right));
-        if !right_is_list || leaves_colons || !self.colon_next() {
+        if !right_is_list || !self.colon_next() {
             return Ok(pair);
         }
         self.next += 1;
         self.nest()?;
-        let paired = self.pair_of(pair, false);
+        let paired = self.pair_of(pair);
         self.depth -= 1;
         paired
     }
 
-    /// A list: a dash and the element after it on its line, an empty
-    /// text if none is, an item each, while a dash follows the last -- blank lines between let be
-    /// -- until the item of two dashes, its last: so a list nested in an
-    /// item ends, and the one it is in goes on. Without one, a colon
-    /// next ends the list too, and pairs it.
+    /// A list: a dash and the element after it on its line, an empty text
+    /// if none is, an item each, blank lines between let be. Two dashes end
+    /// it, so the list around it goes on; so does whatever is no item, and a
+    /// colon next pairs it.
     fn list(&mut self) -> Result<Element, CdnfError> {
         let mut items = Vec::new();
-        while let Some(dash @ (Token::Dash | Token::LastDash)) = self.peek() {
-            let last_item = *dash == Token::LastDash;
+        self.open_lists += 1;
+        while self.peek() == Some(&Token::Dash) {
             self.next += 1;
             let empty = matches!(self.peek(), None | Some(Token::LineEnd | Token::BlankLine));
-            items.push(if empty { Element::Text(String::new()) } else { self.element(last_item)? });
-            if last_item {
-                break;
-            }
-            if self.colon_next() {
-                self.next += 1;
-                return self.pair_of(Element::List(items), false);
-            }
+            items.push(if empty { Element::Text(String::new()) } else { self.element()? });
+            self.skip_line_ends();
         }
-        Ok(Element::List(items))
+        self.open_lists -= 1;
+        let list = Element::List(items);
+        match self.peek() {
+            Some(Token::ListEnd) => self.next += 1,
+            Some(Token::Colon) => {
+                self.next += 1;
+                return self.pair_of(list);
+            }
+            _ => {}
+        }
+        Ok(list)
+    }
+
+    /// The line of text at token `at`, if it is one: a text, or two dashes with no list to end.
+    fn text_line(&self, at: usize) -> Option<&str> {
+        match self.tokens.get(at).map(|located| &located.token) {
+            Some(Token::Text(text)) => Some(text),
+            Some(Token::ListEnd) if self.open_lists == 0 => Some("--"),
+            _ => None,
+        }
     }
 
     /// A text body: the texts of its lines, joined by line ends -- until
-    /// a blank line, a dash, a section, a colon or the end.
+    /// a blank line, a list's mark, a section, a colon or the end.
     fn text_body(&mut self) -> Element {
         let mut body = String::new();
-        while let Some(Token::Text(line_text)) = self.peek() {
-            body.push_str(line_text);
+        while let Some(line) = self.text_line(self.next) {
+            body.push_str(line);
             self.next += 1;
-            match (self.peek(), self.tokens.get(self.next + 1).map(|located| &located.token)) {
-                (Some(Token::LineEnd), Some(Token::Text(_))) => {
-                    body.push('\n');
-                    self.next += 1;
-                }
-                _ => break,
+            if self.peek() != Some(&Token::LineEnd) || self.text_line(self.next + 1).is_none() {
+                break;
             }
+            body.push('\n');
+            self.next += 1;
         }
         Element::Text(body)
     }

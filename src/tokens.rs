@@ -9,6 +9,9 @@ use crate::CdnfError;
 /// What opens a comment, anywhere outside a quoted text.
 pub(crate) const COMMENT_MARK: &str = "<:->";
 
+/// What some editors put at a file's start, and which is let go there.
+pub(crate) const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// The colons around a section's name at the first level.
 pub(crate) const FIRST_SECTION_COLONS: usize = 2;
 
@@ -48,8 +51,9 @@ pub(crate) enum Token {
     },
     /// A dash at a line's start: an item opens.
     Dash,
-    /// Two dashes at a line's start: a list's last item opens.
-    LastDash,
+    /// Two dashes alone on a line: a list ends, or is empty after a colon
+    /// still waiting for its right. With neither there, they are text.
+    ListEnd,
     /// A colon that makes a pair.
     Colon,
     /// Text on one line between two marks, its ends' spaces let go.
@@ -75,7 +79,7 @@ pub(crate) struct Located {
 /// The tokens of `text`, in order, a byte order mark at its start let
 /// go: or the first thing wrong in it, a section's line not right.
 pub(crate) fn tokens(text: &str) -> Result<Vec<Located>, CdnfError> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
     let mut tokenizer = Tokenizer { text, at: 0, line: 1, paired: false, tokens: Vec::new() };
     tokenizer.read_all()?;
     part_pairs(&mut tokenizer.tokens);
@@ -198,12 +202,17 @@ impl Tokenizer<'_> {
         colons >= FIRST_SECTION_COLONS && (closes || rest.starts_with('"') && quoted.at_quoted_name())
     }
 
-    /// How many dashes open an item here: 1 or 2, a word ending there;
-    /// else 0, and they are text.
-    fn item_dashes(&self) -> usize {
+    /// The mark that the dashes here, the first of their line, are: one
+    /// opens an item, two with nothing after them end a list. Any others are
+    /// text.
+    fn dash_mark(&self) -> Option<Token> {
         let dashes = self.run_of(b'-');
         let after = &self.text[self.at + dashes..];
-        if (1..=2).contains(&dashes) && ends_a_word(after) { dashes } else { 0 }
+        match dashes {
+            1 if ends_a_word(after) => Some(Token::Dash),
+            2 if at_line_end(after) => Some(Token::ListEnd),
+            _ => None,
+        }
     }
 
     /// Whether an element may start here: a quote opens a quoted text
@@ -220,7 +229,7 @@ impl Tokenizer<'_> {
             }
         }
         let last_mark = self.tokens.iter().rev().map(|located| &located.token).find(|&token| *token != Token::LineEnd);
-        matches!(last_mark, None | Some(Token::BlankLine | Token::SectionHeader { .. } | Token::Dash | Token::LastDash | Token::Colon))
+        matches!(last_mark, None | Some(Token::BlankLine | Token::SectionHeader { .. } | Token::Dash | Token::ListEnd | Token::Colon))
     }
 
     /// Every line, one after another: each line with something on it
@@ -257,30 +266,23 @@ impl Tokenizer<'_> {
 
     /// One line with something on it, from its first mark to past its
     /// line's end: a section's line, two colons or more opening it -- at
-    /// the line's very start, none `indented` -- or its tokens, a dash
-    /// first, or two, if it starts with them.
+    /// the line's very start, none `indented` -- or its tokens, its dashes
+    /// first, if it starts with a mark of them.
     fn read_line(&mut self, indented: bool) -> Result<(), CdnfError> {
         self.paired = false;
-        let opens_a_section = self.opens_a_section();
-        match self.item_dashes() {
-            _ if opens_a_section && indented => return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons"),
-            _ if opens_a_section => self.section_header()?,
-            1 => {
-                self.push(Token::Dash);
-                self.at += 1;
+        let colons = self.run_of(b':');
+        if self.opens_a_section() {
+            if indented {
+                return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons");
             }
-            2 => {
-                self.push(Token::LastDash);
-                self.at += 2;
-            }
-            _ => {
-                let colons = self.run_of(b':');
-                if colons >= FIRST_SECTION_COLONS {
-                    self.at += colons;
-                    let run = self.text_run();
-                    self.push(Token::Text(format!("{}{run}", ":".repeat(colons))));
-                }
-            }
+            self.section_header()?;
+        } else if let Some(mark) = self.dash_mark() {
+            self.at += self.run_of(b'-');
+            self.push(mark);
+        } else if colons >= FIRST_SECTION_COLONS {
+            self.at += colons;
+            let run = self.text_run();
+            self.push(Token::Text(format!("{}{run}", ":".repeat(colons))));
         }
         loop {
             self.skip_spaces();
@@ -353,7 +355,8 @@ impl Tokenizer<'_> {
     }
 
     /// A quoted text: what lies between its quotes as written, line ends
-    /// and marks with it, but its escapes.
+    /// and marks with it, but its escapes, and carriage returns before a
+    /// line's end.
     fn quoted(&mut self) -> String {
         self.at += 1;
         let mut quoted = Vec::new();
@@ -365,10 +368,12 @@ impl Tokenizer<'_> {
                     self.at += 2;
                     continue;
                 }
-                Some(byte) => {
-                    self.line += usize::from(byte == b'\n');
-                    quoted.push(byte);
+                Some(b'\n') => {
+                    self.line += 1;
+                    while quoted.pop_if(|byte| *byte == b'\r').is_some() {}
+                    quoted.push(b'\n');
                 }
+                Some(byte) => quoted.push(byte),
             }
             self.at += 1;
         }

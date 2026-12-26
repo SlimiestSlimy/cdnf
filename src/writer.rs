@@ -1,12 +1,11 @@
 //! The writer ([`CdnfWriter`]): a document written as it is built, by a
 //! typestate builder -- each state offers only what may come next there,
-//! so whatever it writes parses back as it was built. No list without
-//! an item, no pair without its two sides, no element after a section's
-//! subsections.
+//! so whatever it writes parses back as it was built. No pair without its
+//! two sides, no element after a section's subsections.
 //!
 //! A text is written plain where it reads back as it is, quoted where
-//! not; a list's items a dash a line, its last two
-//! dashes; everything on a pair's right but a text a step deeper.
+//! not; a list's items a dash a line, two dashes on a line of their own at
+//! its end; everything on a pair's right but a text a step deeper.
 //!
 //! [`pair`](CdnfWriter::pair) takes the next two elements as its sides, any
 //! elements, and is done. A left that is no text has its colon start the
@@ -15,10 +14,10 @@
 //! What takes a text can fail ([`CdnfError`]): a text that needs quotes
 //! and ends in a backslash can't be written, nor a section's name that is
 //! empty or of more than a line. And what ends a list, where the colon
-//! after it would read as another's. So each returns a [`Result`], for
-//! `?` before the next call.
+//! after it would read as another's, or where an empty one can't be. So each
+//! returns a [`Result`], for `?` before the next call.
 
-use crate::tokens::{COMMENT_MARK, FIRST_SECTION_COLONS};
+use crate::tokens::{BYTE_ORDER_MARK, COMMENT_MARK, FIRST_SECTION_COLONS};
 use crate::CdnfError;
 use std::fmt::Display;
 
@@ -27,19 +26,17 @@ use std::fmt::Display;
 const INDENTATION: &str = "    ";
 
 /// Whether `text` must be quoted to read back as it is: a quote first --
-/// one later is text -- a comment's mark in it, or a line of it empty,
-/// with spaces at an end, starting with a colon or an item's dashes, or
+/// one later is text -- or a byte order mark, a comment's mark in it, or a line of it empty,
+/// with spaces at an end, starting with a colon or an item's dash, two
+/// dashes alone, or
 /// with a colon that makes a pair -- `on_a_right`, on the line of its
 /// pair's colon, only one at the first line's end does.
 fn needs_quotes(text: &str, on_a_right: bool) -> bool {
-    let starts_an_item = |line: &str| {
-        let after_dashes = line.trim_start_matches('-');
-        (1..=2).contains(&(line.len() - after_dashes.len())) && (after_dashes.is_empty() || after_dashes.starts_with(char::is_whitespace))
-    };
+    let is_a_lists_mark = |line: &str| line == "--" || line.strip_prefix('-').is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
     let makes_a_pair = |line: &str| line.ends_with(':') || line.split(':').skip(1).any(|after_colon| after_colon.starts_with(char::is_whitespace));
-    text.starts_with('"') || text.contains(COMMENT_MARK) || text.split('\n').enumerate().any(|(at, line)| {
+    text.starts_with(['"', BYTE_ORDER_MARK]) || text.contains(COMMENT_MARK) || text.split('\n').enumerate().any(|(at, line)| {
         let pairs = if on_a_right && at == 0 { line.ends_with(':') } else { makes_a_pair(line) };
-        line.is_empty() || line.trim() != line || line.starts_with("::") || starts_an_item(line) || pairs
+        line.is_empty() || line.trim() != line || line.starts_with("::") || is_a_lists_mark(line) || pairs
     })
 }
 
@@ -73,10 +70,8 @@ mod own {
         /// The steps the line written last is in: a plain text's later
         /// lines follow it.
         pub(super) line_depth: usize,
-        /// Where the text was when a list last ended by its last item.
+        /// Where the text was when a list last ended by its two dashes.
         pub(super) list_ended_at: usize,
-        /// Where the colon after the last left that was a pair is.
-        pub(super) left_pair_colon: usize,
     }
 
     /// What kind of element opens.
@@ -90,6 +85,18 @@ mod own {
         List,
     }
 
+    /// What a list ends with.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ListEnd {
+        /// Its two dashes.
+        Dashes,
+        /// Its two dashes, which can come right after the colon before it: it
+        /// may be empty.
+        DashesOrEmpty,
+        /// The colon of the pair it is the left of.
+        Colon,
+    }
+
     /// A place an element is written in: a section's level, an item of a
     /// list, or a side of a pair. The last says what comes before a list
     /// there; an item, holding none, is never asked.
@@ -101,10 +108,9 @@ mod own {
         fn open(&mut self, written: &mut Written, kind: ElementKind) -> usize;
         /// The state once the element is written.
         fn after(self) -> Self::After;
-        /// Whether a list here ends without its last two dashes, the colon
-        /// after it having to end it.
-        fn list_awaits_a_colon(&self) -> bool {
-            false
+        /// What a list here ends with.
+        fn list_end(&self) -> ListEnd {
+            ListEnd::Dashes
         }
     }
 
@@ -131,7 +137,7 @@ mod own {
     }
 }
 
-use own::{ElementKind, ElementPlace, HoldsLists, HoldsSections, HoldsTexts, Written};
+use own::{ElementKind, ElementPlace, HoldsLists, HoldsSections, HoldsTexts, ListEnd, Written};
 
 impl Written {
     /// A line started, `depth` steps in, after the gap due: a line's end
@@ -161,9 +167,13 @@ impl Written {
         }
         self.start_line(depth);
         self.text.push(':');
-        if matches!(left, ElementKind::Pair) {
-            self.left_pair_colon = self.text.len();
-        }
+    }
+
+    /// The two dashes that end a list, `depth` steps in.
+    fn push_list_end(&mut self, depth: usize) {
+        self.start_line(depth);
+        self.text.push_str("--");
+        self.list_ended_at = self.text.len();
     }
 
     /// `text`, plain -- its later lines as deep as its first -- or quoted:
@@ -211,14 +221,12 @@ pub struct SectionSubsections<Parent> {
     parent: Parent,
 }
 
-/// A list of no item yet: one there must be.
+/// A list of no item yet: only a pair's right may stay one.
 pub struct EmptyList<Then> {
     /// The steps its items are in.
     depth: usize,
-    /// Where its first item's dash is, once written.
-    last_dash: usize,
-    /// Whether it ends with one dash, for a colon.
-    awaits_a_colon: bool,
+    /// What it ends with.
+    end: ListEnd,
     /// The state once it ends.
     then: Then,
 }
@@ -227,10 +235,8 @@ pub struct EmptyList<Then> {
 pub struct List<Then> {
     /// The steps its items are in.
     depth: usize,
-    /// Where its last item's dash is: the last made two.
-    last_dash: usize,
-    /// Whether it ends with one dash, for a colon.
-    awaits_a_colon: bool,
+    /// What it ends with.
+    end: ListEnd,
     /// The state once it ends.
     then: Then,
 }
@@ -269,7 +275,7 @@ pub struct LeftPairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), on_a_left: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0, left_pair_colon: 0 }, state: Document }
+        Self { written: Written { text: String::new(), on_a_left: false, after_a_colon: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0 }, state: Document }
     }
 }
 
@@ -309,30 +315,27 @@ impl<Parent> ElementPlace for SectionElements<Parent> {
     }
 }
 
-/// An item's dash, on a line of its own, `depth` steps in: where it is.
+/// An item's dash, on a line of its own, `depth` steps in.
 fn open_item(written: &mut Written, depth: usize) -> usize {
     written.start_line(depth);
-    let dash = written.text.len();
     written.text.push_str("- ");
-    dash
+    depth
 }
 
 impl<Then> ElementPlace for EmptyList<Then> {
     type After = List<Then>;
     fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
-        self.last_dash = open_item(written, self.depth);
-        self.depth
+        open_item(written, self.depth)
     }
     fn after(self) -> List<Then> {
-        List { depth: self.depth, last_dash: self.last_dash, awaits_a_colon: self.awaits_a_colon, then: self.then }
+        List { depth: self.depth, end: self.end, then: self.then }
     }
 }
 
 impl<Then> ElementPlace for List<Then> {
     type After = Self;
     fn open(&mut self, written: &mut Written, _kind: ElementKind) -> usize {
-        self.last_dash = open_item(written, self.depth);
-        self.depth
+        open_item(written, self.depth)
     }
     fn after(self) -> Self {
         self
@@ -350,8 +353,8 @@ impl<Place: HoldsTexts> ElementPlace for PairLeft<Place> {
     fn after(self) -> Place::PairRightHere {
         self.place.pair_right_here(self.depth, self.left)
     }
-    fn list_awaits_a_colon(&self) -> bool {
-        true
+    fn list_end(&self) -> ListEnd {
+        ListEnd::Colon
     }
 }
 
@@ -375,6 +378,9 @@ impl<Then> ElementPlace for PairRight<Then> {
     fn after(self) -> Then {
         self.then
     }
+    fn list_end(&self) -> ListEnd {
+        ListEnd::DashesOrEmpty
+    }
 }
 
 impl<Then> ElementPlace for LeftPairRight<Then> {
@@ -385,6 +391,9 @@ impl<Then> ElementPlace for LeftPairRight<Then> {
     }
     fn after(self) -> Then {
         self.then
+    }
+    fn list_end(&self) -> ListEnd {
+        ListEnd::DashesOrEmpty
     }
 }
 
@@ -466,29 +475,32 @@ impl<Place: HoldsLists> CdnfWriter<Place> {
     /// A list: its first item next.
     pub fn list(mut self) -> CdnfWriter<EmptyList<Place::After>> {
         let depth = self.state.open(&mut self.written, ElementKind::List);
-        let awaits_a_colon = self.state.list_awaits_a_colon();
-        CdnfWriter { written: self.written, state: EmptyList { depth, last_dash: 0, awaits_a_colon, then: self.state.after() } }
+        let end = self.state.list_end();
+        CdnfWriter { written: self.written, state: EmptyList { depth, end, then: self.state.after() } }
+    }
+}
+
+impl<Then> CdnfWriter<EmptyList<Then>> {
+    /// The list ended, empty. Or refused anywhere but on a pair's right, the
+    /// format having no way to write it there.
+    pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
+        if self.state.end != ListEnd::DashesOrEmpty {
+            return Err(self.written.refusal("a list can only be empty on a pair's right".to_string()));
+        }
+        self.written.push_list_end(self.state.depth);
+        Ok(CdnfWriter { written: self.written, state: self.state.then })
     }
 }
 
 impl<Then> CdnfWriter<List<Then>> {
-    /// The list ended: its last item's dash made two, on a pair's left
-    /// left one. Or refused, the format having no way to write it: a
-    /// list on a left ending in a list, whose pair the colon would pair
-    /// instead; or any other ending on a left that is a pair, whose colon
-    /// the two dashes would send past it.
+    /// The list ended, by its two dashes, or on a pair's left by the colon
+    /// after it. Or refused, the format having no way to write it: a list on
+    /// a left ending in a list, whose pair the colon would pair instead.
     pub fn end_list(mut self) -> Result<CdnfWriter<Then>, CdnfError> {
-        let written = &mut self.written;
-        if self.state.awaits_a_colon {
-            if written.list_ended_at == written.text.len() {
-                return Err(written.refusal("a list on a pair's left can't end in another list".to_string()));
-            }
-        } else {
-            if written.left_pair_colon > self.state.last_dash {
-                return Err(written.refusal("a list can't end on an item holding a pair whose left is a pair: another item must follow".to_string()));
-            }
-            written.text.insert(self.state.last_dash, '-');
-            written.list_ended_at = written.text.len();
+        if self.state.end != ListEnd::Colon {
+            self.written.push_list_end(self.state.depth);
+        } else if self.written.list_ended_at == self.written.text.len() {
+            return Err(self.written.refusal("a list on a pair's left can't end in another list".to_string()));
         }
         Ok(CdnfWriter { written: self.written, state: self.state.then })
     }
