@@ -216,14 +216,34 @@ fn every_colon_alone_on_a_line_pairs() {
 /// goes on in its next line whatever it holds.
 #[test]
 fn a_colon_not_alone_is_text() {
-    for each in ["name: Bob", "name :Bob", "likes:", ":)", "a: b: c:", "\"name\": \"Bob\"", "\"a\":", "4. Then: again", "a\nb: c", "a: b\nc: d", "one: two\n\"three\": four"] {
+    for each in ["name: Bob", "name :Bob", ":)", "a: b: c", "\"name\": \"Bob\"", "a::", "a ::", "a::\nb", "4. Then: again", "a\nb: c", "a: b\nc: d", "one: two\n\"three\": four"] {
         assert_eq!(elements(each), [text(each)], "{each}");
         assert_eq!(elements(&format!("- {each}\n- x\n")), [list(vec![text(each), text("x")])], "{each}");
         assert_eq!(elements(&format!("k :\n{each}\n")), [pair(text("k"), text(each))], "{each}");
         assert_eq!(elements(&CdnfWriter::new().text(each).expect("written").finish()), [text(each)], "{each}");
     }
     assert_eq!(elements("- the second planet joins,\n  but routes across: 0\n- next\n"), [list(vec![text("the second planet joins,\nbut routes across: 0"), text("next")])]);
-    assert_eq!(elements("likes:\n- maps\n"), [text("likes:"), list(vec![text("maps")])]);
+}
+
+/// A colon ending a line pairs, a space before it or none.
+#[test]
+fn a_colon_ending_a_line_pairs() {
+    let likes = || pair(text("likes"), list(vec![text("maps")]));
+    for left in ["likes:", "likes :", "\"likes\":", "\"likes\" :", "likes\n:"] {
+        for end in ["", "  ", "\r", "<:-> a comment", " <:-> a comment"] {
+            assert_eq!(elements(&format!("{left}{end}\n- maps\n")), [likes()], "{left}{end}");
+            assert_eq!(elements(&format!("{left}{end}\n\n- maps\n")), [likes()], "{left}{end}");
+        }
+    }
+    assert_eq!(elements("a: b: c:\nd\n"), [pair(text("a: b: c"), text("d"))]);
+    assert_eq!(elements("a : b:\nc\n"), [pair(text("a"), pair(text("b"), text("c")))]);
+    assert_eq!(elements("a : \"b\":\nc\n"), [pair(text("a"), pair(text("b"), text("c")))]);
+    assert_eq!(elements("- likes:\n  - maps\n"), [list(vec![pair(text("likes"), list(vec![text("maps")]))])]);
+    assert_eq!(elements("these are the\ncolors:\n- red\n"), [text("these are the"), pair(text("colors"), list(vec![text("red")]))]);
+    assert_eq!(elements("name:"), [pair(text("name"), text(""))]);
+    for each in ["likes:", "a\nb:", "a:\nb", "a: b:"] {
+        assert_eq!(elements(&CdnfWriter::new().text(each).expect("written").finish()), [text(each)], "{each}");
+    }
 }
 
 /// What the reviewers of the rules found: a pair after a line starting with

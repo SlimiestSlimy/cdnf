@@ -29,10 +29,10 @@ const INDENTATION: &str = "    ";
 /// one later is text -- or a byte order mark, a comment's mark in it, or a
 /// line of it empty, with spaces at an end, starting with two colons or an
 /// item's dash, two dashes alone, or with a colon that makes a pair, alone
-/// between spaces.
+/// between spaces or the last on the line.
 fn needs_quotes(text: &str) -> bool {
     let is_a_lists_mark = |line: &str| line == "--" || line.strip_prefix('-').is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
-    let makes_a_pair = |line: &str| line.split(char::is_whitespace).any(|word| word == ":");
+    let makes_a_pair = |line: &str| line.split(char::is_whitespace).any(|word| word == ":") || line.ends_with(':') && !line.ends_with("::");
     text.starts_with(['"', BYTE_ORDER_MARK]) || text.contains(COMMENT_MARK) || text.split('\n').any(|line| line.is_empty() || line.trim() != line || line.starts_with("::") || is_a_lists_mark(line) || makes_a_pair(line))
 }
 

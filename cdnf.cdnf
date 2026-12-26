@@ -26,7 +26,7 @@ the comment mark : "<:->" <:-> parses to ("the comment mark", "<:->")
 
 There are 3 types of elements, and no data types other than text:
 - a text body
-- a pair : what comes before a colon standing alone, and the element after it
+- a pair : what comes before a colon standing alone or ending a line, and the element after it
 - a list : items, each started by a dash at the beginning of a line
 
 A blank line is the explicit end of an element. Without one, an element also ends where another one
@@ -107,7 +107,7 @@ screen : 27" <:-> parses to ("note", "fine\nscreen : 27")
 
 Only a text that would otherwise read as something else needs quotes, one that:
 - is empty
-- holds a comment mark or a colon that stands alone
+- holds a comment mark, or a colon that stands alone or ends a line
 - starts with a quote that would open a quoted text
 - has a line starting like a list item or a section header, or of two dashes alone
 - has an empty line inside, or a line with spaces at its start or end
@@ -115,8 +115,22 @@ Only a text that would otherwise read as something else needs quotes, one that:
 
 ::::pairs::::
 
-A colon makes a pair when it stands alone, with a space, a line's start or a line's end on each side of it.
+A colon makes a pair when it stands alone, with a space or a line's start before it and a space after it,
+or when it is the last thing on its line, whatever is before it.
 Every other colon is plain text, like the ones in 12:54, name:value, :) or after a word: like here.
+Several in a row are plain text too.
+
+likes:
+- trains <:-> parses to ("likes", ["trains"])
+
+std::
+is a prefix <:-> parses to "std::\nis a prefix"
+
+Watch out for a sentence whose last line ends in a colon, that line alone is the left.
+
+these are the
+colors:
+- red <:-> parses to "these are the" and ("colors", ["red"])
 
 name: Bob
 age : 12 <:-> parses to "name: Bob" and ("age", "12")

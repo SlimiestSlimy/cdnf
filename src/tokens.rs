@@ -25,7 +25,7 @@ fn ends_a_word(after: &str) -> bool {
 /// Whether `after` a quoted text comes a pair's colon: a space, the colon,
 /// and a word ending past it.
 fn a_pair_colon_follows(after: &str) -> bool {
-    after.starts_with(char::is_whitespace) && past_spaces(after).strip_prefix(':').is_some_and(ends_a_word)
+    past_spaces(after).strip_prefix(':').is_some_and(|past| at_line_end(past) || after.starts_with(char::is_whitespace) && ends_a_word(past))
 }
 
 /// `text` past the spaces it starts with, a line's end being none.
@@ -154,10 +154,15 @@ impl Tokenizer<'_> {
         }
     }
 
-    /// Whether a colon here makes a pair: alone, a space or the line's end
-    /// on both its sides.
+    /// Whether a colon here makes a pair: the last thing on its line, or a
+    /// space on both its sides. One of several in a row never does.
     fn at_pair_colon(&self) -> bool {
-        self.peek() == Some(b':') && ends_a_word(&self.text[self.at + 1..]) && !self.text[..self.at].ends_with(|before: char| !before.is_whitespace())
+        if self.peek() != Some(b':') {
+            return false;
+        }
+        let (before, after) = (&self.text[..self.at], &self.text[self.at + 1..]);
+        let after_a_space = !before.ends_with(|last: char| !last.is_whitespace());
+        !before.ends_with(':') && (at_line_end(after) || after_a_space && ends_a_word(after))
     }
 
     /// Whether colons here, two or more, end a word, which closes a section's
