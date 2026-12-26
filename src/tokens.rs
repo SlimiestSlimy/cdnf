@@ -59,7 +59,7 @@ pub(crate) enum Token {
     Colon,
     /// Text on one line between two marks, its ends' spaces let go.
     Text(String),
-    /// A quoted text, its escapes read: `\"` a quote.
+    /// A quoted text, its escapes read: `\"` a quote, `\\` a backslash.
     Quoted(String),
     /// One line's end between two lines with something on them.
     LineEnd,
@@ -178,7 +178,7 @@ impl Tokenizer<'_> {
         let bytes = self.text.as_bytes();
         let mut closing = self.at + 1;
         while bytes.get(closing)? != &b'"' {
-            closing += if bytes[closing] == b'\\' && bytes.get(closing + 1) == Some(&b'"') { 2 } else { 1 };
+            closing += if bytes[closing] == b'\\' && matches!(bytes.get(closing + 1), Some(b'"' | b'\\')) { 2 } else { 1 };
         }
         Some(&self.text[closing + 1..])
     }
@@ -251,9 +251,7 @@ impl Tokenizer<'_> {
     fn read_all(&mut self) -> Result<(), CdnfError> {
         let (mut anything_yet, mut empty_between) = (false, 0);
         while self.peek().is_some() {
-            let line_began = self.at;
             self.skip_spaces();
-            let indented = self.at != line_began;
             let comment_began = self.at;
             self.skip_comment();
             let only_a_comment = self.at != comment_began;
@@ -272,21 +270,17 @@ impl Tokenizer<'_> {
                 self.push(if goes_on { Token::LineEnd } else { Token::BlankLine });
             }
             (anything_yet, empty_between) = (true, 0);
-            self.read_line(indented)?;
+            self.read_line()?;
         }
         Ok(())
     }
 
     /// One line with something on it, from its first mark to past its
-    /// line's end: a section's line, two colons or more opening it -- at
-    /// the line's very start, none `indented` -- or its tokens, its dashes
+    /// line's end: a section's line, two colons or more opening it -- or its tokens, its dashes
     /// first, if it starts with a mark of them.
-    fn read_line(&mut self, indented: bool) -> Result<(), CdnfError> {
+    fn read_line(&mut self) -> Result<(), CdnfError> {
         let colons = self.run_of(b':');
         if self.opens_a_section() {
-            if indented {
-                return Self::refused(self.line, "a section's line starts at the line's very start: no space before its colons");
-            }
             self.section_header()?;
         } else if let Some(mark) = self.dash_mark() {
             self.at += self.run_of(b'-');
@@ -329,6 +323,7 @@ impl Tokenizer<'_> {
         let colons = self.run_of(b':');
         self.at += colons;
         self.skip_spaces();
+        let line = self.line;
         let name = if self.peek() == Some(b'"') && self.at_quoted_name() { self.quoted() } else { self.text_up_to(Self::at_closing_colons) };
         self.skip_spaces();
         let closing = self.run_of(b':');
@@ -336,7 +331,7 @@ impl Tokenizer<'_> {
             return Self::refused(self.line, format!("a section opened with {colons} colons and closed with {closing}"));
         }
         if name.is_empty() || name.contains('\n') {
-            return Self::refused(self.line, "a section's name is one line, and not empty");
+            return Self::refused(line, "a section's name is one line, and not empty");
         }
         self.at += closing;
         self.skip_spaces();
@@ -373,8 +368,8 @@ impl Tokenizer<'_> {
         loop {
             match self.peek() {
                 None | Some(b'"') => break,
-                Some(b'\\') if self.text.as_bytes().get(self.at + 1) == Some(&b'"') => {
-                    quoted.push(b'"');
+                Some(b'\\') if let Some(&escaped @ (b'"' | b'\\')) = self.text.as_bytes().get(self.at + 1) => {
+                    quoted.push(escaped);
                     self.at += 2;
                     continue;
                 }

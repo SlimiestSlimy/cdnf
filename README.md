@@ -70,11 +70,14 @@ is a new element.
 a quoted text body : "colons : and - dashes <:-> stay
 as they are,
 
-blank lines too, and a backslash escapes \"quotes\".
-Any other backslash is just a backslash, like C:\Windows\.
-To keep one right before a quote, write two, like \\" this."
+blank lines too. A backslash escapes a \"quote\" or another backslash, \\.
+Any other backslash is just a backslash, like in C:\Windows."
 
-A text that needs quotes can't end in a backslash, a writer refuses it.
+So a backslash right before the closing quote is written twice, or it would escape that quote.
+
+"C:\my : games\\" <:-> parses to "C:\\my : games\\"
+
+"a \\\" b" <:-> parses to "a \\\" b"
 
 "one"
 "two" <:-> parses to "one" and "two"
@@ -338,7 +341,7 @@ everything at once :
 :::sections:::
 
 A section header is a line of two or more colons, a text body of one line, and the same number of colons
-again. The text can be quoted but not empty, no spaces come before the header, and only a comment comes after it.
+again. The text can be quoted but not empty, and only a comment comes after the header.
 One colon in it is plain text, spaces around it or not.
 
 A line starting with two or more colons is just text when no two or more colons end a word after them.
@@ -348,7 +351,7 @@ When they do and it is not a section header, it is a parse error.
 ::std::vec <:-> parses to "::1 localhost\n::std::vec"
 
 
-::::"a quoted header :: with colons"::::  <:-> and a comment after it
+    ::::"a quoted header :: with colons"::::  <:-> spaces before it, and a comment after it
 "right below : a quoted text" <:-> parses to "right below : a quoted text"
 
 The first section is always level 1, of two colons, and each level deeper has one colon more.

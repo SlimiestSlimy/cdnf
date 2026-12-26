@@ -11,9 +11,8 @@
 //! elements, and is done. A left that is no text has its colon start the
 //! next line.
 //!
-//! What takes a text can fail ([`CdnfError`]): a text that needs quotes
-//! and ends in a backslash can't be written, nor a section's name that is
-//! empty or of more than a line. And what ends a list, where the colon
+//! Any text can be written, but not every section's name ([`CdnfError`]):
+//! none that is empty or of more than a line. And what ends a list, where the colon
 //! after it would read as another's, or where an empty one can't be. So each
 //! returns a [`Result`], for `?` before the next call.
 
@@ -173,9 +172,7 @@ impl Written {
     }
 
     /// `text`, plain -- its later lines as deep as its first, all of them
-    /// below the colon if a pair's right -- or quoted:
-    /// or refused, needing quotes and ending in a backslash, which would
-    /// escape the closing one.
+    /// below the colon if a pair's right -- or quoted.
     fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
         let many_lines = text.contains('\n');
         let (on_a_left, on_a_right) = (std::mem::take(&mut self.on_a_left), std::mem::take(&mut self.on_a_right));
@@ -190,12 +187,9 @@ impl Written {
         self.push_quoted(text)
     }
 
-    /// `text` in quotes: or refused, ending in a backslash.
+    /// `text` in quotes, its quotes and backslashes escaped.
     fn push_quoted(&mut self, text: &str) -> Result<(), CdnfError> {
-        if text.ends_with('\\') {
-            return Err(self.refusal(format!("`{text}`: a text that needs quotes can't end in a backslash")));
-        }
-        self.text.push_str(&format!("\"{}\"", text.replace('"', "\\\"")));
+        self.text.push_str(&format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")));
         Ok(())
     }
 }
@@ -404,8 +398,7 @@ impl<Then> ElementPlace for LeftPairRight<Then> {
 }
 
 impl<Place: HoldsTexts> CdnfWriter<Place> {
-    /// A text, written plain or quoted as it needs: or refused, needing
-    /// quotes and ending in a backslash.
+    /// A text, written plain or quoted as it needs.
     pub fn text(mut self, text: impl Display) -> Result<CdnfWriter<Place::After>, CdnfError> {
         self.state.open(&mut self.written, ElementKind::Text);
         self.written.push_text(&text.to_string())?;
@@ -543,7 +536,7 @@ impl<Parent> HoldsSections for SectionSubsections<Parent> {
 impl<State: HoldsSections> CdnfWriter<State> {
     /// A section named `name`, one colon deeper: its elements next. Or
     /// refused: a name empty or of more than a line, none a section's
-    /// line can hold, or needing quotes and ending in a backslash.
+    /// line can hold.
     pub fn section(mut self, name: impl Display) -> Result<CdnfWriter<SectionElements<State::Subsections>>, CdnfError> {
         let name = name.to_string();
         self.written.colons += 1;

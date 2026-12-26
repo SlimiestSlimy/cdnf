@@ -432,24 +432,48 @@ fn a_quote_only_opens_what_stands_alone() {
     assert_eq!(cdnf::parse("::\"a\" b::\n").expect("parsed").sections[0].name, "\"a\" b");
 }
 
-/// A quoted text: only `\"` escapes.
+/// A quoted text: `\"` and `\\` alone escape.
 #[test]
-fn only_a_quote_escapes() {
-    assert_eq!(elements("\"a\\b\\\\c\"\n"), [text("a\\b\\\\c")]);
-    assert_eq!(elements("\"a\\\\\" b\"\n"), [text("a\\\" b")]);
+fn quotes_and_backslashes_are_escaped() {
+    assert_eq!(elements(r#""a\b c""#), [text(r"a\b c")]);
+    assert_eq!(elements(r#""a\\b""#), [text(r"a\b")]);
+    assert_eq!(elements(r#""a\\\" b""#), [text(r#"a\" b"#)]);
+    assert_eq!(elements(r#""a\\" : b"#), [pair(text(r"a\"), text("b"))]);
+    assert_eq!(elements(r#""a\\\\""#), [text(r"a\\")]);
+    assert_eq!(elements(r#""a\""#), [text(r#""a\""#)]);
+    assert_eq!(elements(r"C:\\games\"), [text(r"C:\\games\")]);
 }
 
-/// A text that needs quotes and ends in a backslash is refused, wherever
-/// it goes; one that needs none is written.
+/// Backslashes and quotes, however many and wherever, are written back.
 #[test]
-fn a_quoted_last_backslash_is_refused() -> Result<(), CdnfError> {
-    let writer = CdnfWriter::new;
-    assert!(writer().text("a : b\\").is_err());
-    assert!(writer().pair().text("a : b\\").is_err());
-    assert!(writer().section("a : b\\").is_err());
-    assert!(writer().pair().text("a")?.text("a\nb : c\\").is_err());
-    assert_eq!(elements(&writer().text("C:\\games\\")?.finish()), [text("C:\\games\\")]);
+fn backslashes_are_written_back() -> Result<(), CdnfError> {
+    let mut texts = vec![String::new()];
+    for length in 0..5 {
+        let longer: Vec<_> = texts.iter().filter(|each| each.len() == length).flat_map(|each| ['\\', '"', 'a'].map(|next| format!("{each}{next}"))).collect();
+        texts.extend(longer);
+    }
+    for each in texts.iter().flat_map(|each| [each.clone(), format!("a : b{each}"), format!("a\nb{each}")]) {
+        let written = CdnfWriter::new().text(&each)?.pair().text(&each)?.text(&each)?.finish();
+        assert_eq!(elements(&written), [text(&each), pair(text(&each), text(&each))], "{written}");
+        if !each.is_empty() && !each.contains('\n') {
+            let written = CdnfWriter::new().section(&each)?.end_section().finish();
+            assert_eq!(cdnf::parse(&written).expect(&written).sections[0].name, each, "{written}");
+        }
+    }
     Ok(())
+}
+
+/// Spaces before a section's header are let go, as before any other line.
+#[test]
+fn a_header_may_be_indented() {
+    let read = cdnf::parse("- an item\n    :: a ::\n\t::: b :::\nc\n  :: d ::\n").expect("parsed");
+    assert_eq!(read, Document { elements: vec![list(vec![text("an item")])], sections: vec![section("a", Vec::new(), vec![section("b", vec![text("c")], Vec::new())]), section("d", Vec::new(), Vec::new())] });
+}
+
+/// A name of two lines is refused on the first of them.
+#[test]
+fn a_name_of_two_lines_is_refused_where_it_starts() {
+    assert_eq!(cdnf::parse("a\n\n:: \"b\nc\" ::\n").expect_err("refused").line, 3);
 }
 
 /// A section's name no line can hold is refused, on the line it would
