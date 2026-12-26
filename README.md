@@ -124,6 +124,9 @@ Several in a row are plain text too.
 likes:
 - trains <:-> parses to ("likes", ["trains"])
 
+"my : likes":
+- trains <:-> parses to ("my : likes", ["trains"])
+
 std::
 is a prefix <:-> parses to "std::\nis a prefix"
 
@@ -376,6 +379,9 @@ a comment.
 no space is needed before it<:-> parses to "no space is needed before it"
 
 items :<:-> this colon is still the last thing on its line
+- an item <:-> parses to ("items", ["an item"])
+
+items: <:-> and so is this one
 - an item <:-> parses to ("items", ["an item"])
 
 this text body
