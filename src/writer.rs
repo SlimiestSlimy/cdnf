@@ -57,6 +57,8 @@ mod own {
         /// Whether the next text is a pair's left: over several lines, its last
         /// would read as a pair of its own.
         pub(super) on_a_left: bool,
+        /// Whether the text written next is a pair's right, on its colon's line.
+        pub(super) on_a_right: bool,
         /// What parts the next line from the last.
         pub(super) gap: Gap,
         /// The colons of the section open: one short of the first's before any.
@@ -170,12 +172,18 @@ impl Written {
         self.list_ended_at = self.text.len();
     }
 
-    /// `text`, plain -- its later lines as deep as its first -- or quoted:
+    /// `text`, plain -- its later lines as deep as its first, all of them
+    /// below the colon if a pair's right -- or quoted:
     /// or refused, needing quotes and ending in a backslash, which would
     /// escape the closing one.
     fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
-        let over_lines = std::mem::take(&mut self.on_a_left) && text.contains('\n');
-        if !needs_quotes(text) && !over_lines {
+        let many_lines = text.contains('\n');
+        let (on_a_left, on_a_right) = (std::mem::take(&mut self.on_a_left), std::mem::take(&mut self.on_a_right));
+        if !needs_quotes(text) && !(on_a_left && many_lines) {
+            if on_a_right && many_lines {
+                self.text.pop();
+                self.start_line(self.line_depth + 1);
+            }
             self.text.push_str(&text.replace('\n', &format!("\n{}", INDENTATION.repeat(self.line_depth))));
             return Ok(());
         }
@@ -273,7 +281,7 @@ pub struct LeftPairRight<Then> {
 impl CdnfWriter<Document> {
     /// A document, nothing written yet.
     pub fn new() -> Self {
-        Self { written: Written { text: String::new(), on_a_left: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0 }, state: Document }
+        Self { written: Written { text: String::new(), on_a_left: false, on_a_right: false, gap: Gap::LineEnd, colons: FIRST_SECTION_COLONS - 1, line_depth: 0, list_ended_at: 0 }, state: Document }
     }
 }
 
@@ -363,6 +371,7 @@ impl<Then> ElementPlace for PairRight<Then> {
         match kind {
             ElementKind::Text => {
                 written.text.push(' ');
+                written.on_a_right = true;
                 self.depth
             }
             ElementKind::Pair => {

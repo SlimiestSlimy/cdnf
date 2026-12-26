@@ -148,15 +148,34 @@ fn lines_of_pairs_are_a_pair_each() {
     assert_eq!(cdnf::parse("::a::\nname : Bob\nage : 12\n").expect("parsed").sections[0].elements, two());
     assert_eq!(elements("a : b : c\nd : e\n"), [pair(text("a"), pair(text("b"), text("c"))), pair(text("d"), text("e"))]);
     assert_eq!(elements("a :\nb : c\n"), [pair(text("a"), pair(text("b"), text("c")))]);
-    assert_eq!(elements("a : b\nc\nd : e\n"), [pair(text("a"), text("b\nc")), pair(text("d"), text("e"))]);
+    assert_eq!(elements("a : b\nc\nd : e\n"), [pair(text("a"), text("b")), text("c"), pair(text("d"), text("e"))]);
     assert_eq!(elements("a :\nb\nc : d\n"), [pair(text("a"), text("b")), pair(text("c"), text("d"))]);
-    assert_eq!(elements("a\nb : c\nd\n"), [text("a"), pair(text("b"), text("c\nd"))]);
+    assert_eq!(elements("a\nb : c\nd\n"), [text("a"), pair(text("b"), text("c")), text("d")]);
     assert_eq!(elements("a\nb\nc :\n- d\n"), [text("a\nb"), pair(text("c"), list(vec![text("d")]))]);
     assert_eq!(elements("a\nb\n: c\n"), [pair(text("a\nb"), text("c"))]);
     assert_eq!(elements("\"a\nb\" : c\n"), [pair(text("a\nb"), text("c"))]);
     assert_eq!(elements("a :\n- b\n- c\nd\ne : f\n"), [pair(text("a"), list(vec![text("b"), text("c\nd")])), pair(text("e"), text("f"))]);
     assert_eq!(elements("a : b\n: c\n"), [pair(pair(text("a"), text("b")), text("c"))]);
     assert_eq!(elements("- a : b\n- c : d\n"), [list(vec![pair(text("a"), text("b")), pair(text("c"), text("d"))])]);
+}
+
+/// A right on its colon's line ends with that line, one below the colon goes
+/// on: so a line meant as a pair, its colon mistyped, is no part of the pair above.
+#[test]
+fn a_right_on_its_colons_line_is_of_one_line() {
+    let port = || pair(text("port"), text("80"));
+    assert_eq!(elements("port : 80\nhost: here\n"), [port(), text("host: here")]);
+    assert_eq!(elements("port : 80\nhost: here\nand there\n"), [port(), text("host: here\nand there")]);
+    assert_eq!(elements("port : 80 <:-> a comment\n<:-> another\nhost: here\n"), [port(), text("host: here")]);
+    assert_eq!(elements("port :\n80\nhost: here\n"), [pair(text("port"), text("80\nhost: here"))]);
+    assert_eq!(elements("port :<:-> a comment\n80\nhost: here\n"), [pair(text("port"), text("80\nhost: here"))]);
+    assert_eq!(elements("a : port : 80\nhost: here\n"), [pair(text("a"), port()), text("host: here")]);
+    assert_eq!(elements("port\n: 80\nhost: here\n"), [port(), text("host: here")]);
+    assert_eq!(elements("port\n:\n80\nhost: here\n"), [pair(text("port"), text("80\nhost: here"))]);
+    assert_eq!(elements("- port : 80\n- host: here\n"), [list(vec![port(), text("host: here")])]);
+    assert_eq!(elements("- port : 80\nhost: here\n"), [list(vec![port()]), text("host: here")]);
+    assert_eq!(elements("port : 80\n: here\n"), [pair(port(), text("here"))]);
+    assert_eq!(CdnfWriter::new().pair().text("a").expect("written").text("b\nc").expect("written").finish(), "a :\n    b\n    c\n");
 }
 
 /// Texts of several lines on either side of a pair, written, read back.
@@ -200,7 +219,7 @@ fn a_colon_not_alone_is_text() {
     for each in ["name: Bob", "name :Bob", "likes:", ":)", "a: b: c:", "\"name\": \"Bob\"", "\"a\":", "4. Then: again", "a\nb: c", "a: b\nc: d", "one: two\n\"three\": four"] {
         assert_eq!(elements(each), [text(each)], "{each}");
         assert_eq!(elements(&format!("- {each}\n- x\n")), [list(vec![text(each), text("x")])], "{each}");
-        assert_eq!(elements(&format!("k : {each}\n")), [pair(text("k"), text(each))], "{each}");
+        assert_eq!(elements(&format!("k :\n{each}\n")), [pair(text("k"), text(each))], "{each}");
         assert_eq!(elements(&CdnfWriter::new().text(each).expect("written").finish()), [text(each)], "{each}");
     }
     assert_eq!(elements("- the second planet joins,\n  but routes across: 0\n- next\n"), [list(vec![text("the second planet joins,\nbut routes across: 0"), text("next")])]);
@@ -220,8 +239,8 @@ fn what_the_reviews_found() {
     assert_eq!(elements("- x\n\"age\" : 12\n"), [list(vec![text("x")]), age()]);
     assert_eq!(elements("\"x\"\n\"y\"\n"), [text("x"), text("y")]);
     assert_eq!(elements("on\n\"two\" : lines\n"), [text("on"), pair(text("two"), text("lines"))]);
-    assert_eq!(elements("a : b\n\"c\" d\n"), [pair(text("a"), text("b\n\"c\" d"))]);
-    assert_eq!(elements("a : b\n\"c\nd\" : e\n"), [pair(text("a"), text("b\n\"c")), pair(text("d\""), text("e"))]);
+    assert_eq!(elements("a : b\n\"c\" d\n"), [pair(text("a"), text("b")), text("\"c\" d")]);
+    assert_eq!(elements("a : b\n\"c\nd\" : e\n"), [pair(text("a"), text("b")), pair(text("c\nd"), text("e"))]);
     assert_eq!(elements("- a\n-<:-> a comment\n--<:->\n- b\n"), [list(vec![text("a"), text("")]), list(vec![text("b")])]);
 }
 

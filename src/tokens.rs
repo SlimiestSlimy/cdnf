@@ -233,10 +233,16 @@ impl Tokenizer<'_> {
         matches!(last_mark, None | Some(Token::BlankLine | Token::SectionHeader { .. } | Token::Dash | Token::ListEnd | Token::Colon))
     }
 
+    /// Whether the last line ended with a pair's right on its colon's line: a
+    /// text there is of one line, and what follows is a new element.
+    fn a_right_ended(&self) -> bool {
+        matches!(self.tokens.as_slice(), [.., Located { token: Token::Colon, .. }, Located { token: Token::Text(_), .. }])
+    }
+
     /// Every line, one after another: each line with something on it
     /// after the first parted from the one before by a line end, or a
     /// blank line if any line between was empty -- one of a comment alone
-    /// not counted.
+    /// not counted -- or if the one before ended a pair's right.
     fn read_all(&mut self) -> Result<(), CdnfError> {
         let (mut anything_yet, mut empty_between) = (false, 0);
         while self.peek().is_some() {
@@ -257,7 +263,8 @@ impl Tokenizer<'_> {
                 Some(_) => {}
             }
             if anything_yet {
-                self.push(if empty_between == 0 { Token::LineEnd } else { Token::BlankLine });
+                let goes_on = empty_between == 0 && !self.a_right_ended();
+                self.push(if goes_on { Token::LineEnd } else { Token::BlankLine });
             }
             (anything_yet, empty_between) = (true, 0);
             self.read_line(indented)?;

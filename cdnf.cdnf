@@ -44,7 +44,7 @@ other is on the first level, both sides of a pair and the items of a list are on
 ::::text bodies::::
 
 A text body runs on until a blank line, a list item, a line that is a pair, a line starting with
-a pair's colon, or a section header.
+a pair's colon, or a section header. After a colon, on its line, it ends with that line.
 
 this text body
 is two lines <:-> parses to "this text body\nis two lines"
@@ -122,6 +122,15 @@ name: Bob
 age : 12 <:-> parses to "name: Bob" and ("age", "12")
 
 title : Star Wars: A New Hope <:-> parses to ("title", "Star Wars: A New Hope")
+
+A text after the colon, on its line, ends with that line. One of several lines starts below the colon.
+
+port : 80
+host: here <:-> parses to ("port", "80") and "host: here"
+
+story :
+it runs over
+two lines <:-> parses to ("story", "it runs over\ntwo lines")
 
 error : "foo.txt": no such file <:-> parses to ("error", "\"foo.txt\": no such file")
 
