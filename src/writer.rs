@@ -11,10 +11,9 @@
 //! elements, and is done. A left that is no text has its colon start the
 //! next line.
 //!
-//! Any text can be written, but not every section's name ([`CdnfError`]):
-//! none that is empty or of more than a line. And what ends a list, where the colon
-//! after it would read as another's, or where an empty one can't be. So each
-//! returns a [`Result`], for `?` before the next call.
+//! Two calls can fail ([`CdnfError`]), so they return a [`Result`]: opening
+//! a section, its name empty or of more than a line, and ending a list, the
+//! format having no way to write it there.
 
 use crate::tokens::{BYTE_ORDER_MARK, COMMENT_MARK, FIRST_SECTION_COLONS};
 use crate::CdnfError;
@@ -187,7 +186,7 @@ impl Written {
 
     /// `text`, plain -- its later lines as deep as its first, all of them
     /// below the colon if a pair's right -- or quoted.
-    fn push_text(&mut self, text: &str) -> Result<(), CdnfError> {
+    fn push_text(&mut self, text: &str) {
         let many_lines = text.contains('\n');
         let (on_a_left, on_a_right) = (std::mem::take(&mut self.on_a_left), std::mem::take(&mut self.on_a_right));
         if !needs_quotes(text) && !(on_a_left && many_lines) {
@@ -196,16 +195,15 @@ impl Written {
                 self.start_line(self.line_depth + 1);
             }
             self.text.push_str(&text.replace('\n', &format!("\n{}", INDENTATION.repeat(self.line_depth))));
-            return Ok(());
+            return;
         }
-        self.push_quoted(text)
+        self.push_quoted(text);
     }
 
     /// `text` in quotes, a backslash before each quote of it, and one more
     /// for each backslash right before a quote or the end.
-    fn push_quoted(&mut self, text: &str) -> Result<(), CdnfError> {
+    fn push_quoted(&mut self, text: &str) {
         self.text.push_str(&format!("\"{}\"", text.split('"').map(doubled_at_the_end).collect::<Vec<_>>().join("\\\"")));
-        Ok(())
     }
 }
 
@@ -420,10 +418,10 @@ impl<Then> ElementPlace for LeftPairRight<Then> {
 
 impl<Place: HoldsTexts> CdnfWriter<Place> {
     /// A text, written plain or quoted as it needs.
-    pub fn text(mut self, text: impl Display) -> Result<CdnfWriter<Place::After>, CdnfError> {
+    pub fn text(mut self, text: impl Display) -> CdnfWriter<Place::After> {
         self.state.open(&mut self.written, ElementKind::Text);
-        self.written.push_text(&text.to_string())?;
-        Ok(CdnfWriter { written: self.written, state: self.state.after() })
+        self.written.push_text(&text.to_string());
+        CdnfWriter { written: self.written, state: self.state.after() }
     }
 
     /// A pair: the next two elements its left and its right.
@@ -577,9 +575,9 @@ impl<State: HoldsSections> CdnfWriter<State> {
         }
         // Colons that end a word in the name would close it.
         if name.split(char::is_whitespace).any(|word| word.ends_with("::")) || name.ends_with(':') {
-            self.written.push_quoted(&name)?;
+            self.written.push_quoted(&name);
         } else {
-            self.written.push_text(&name)?;
+            self.written.push_text(&name);
         }
         self.written.text.push_str(&colons);
         Ok(CdnfWriter { written: self.written, state: SectionElements { parent: self.state.subsections() } })

@@ -175,17 +175,17 @@ fn a_right_on_its_colons_line_is_of_one_line() {
     assert_eq!(elements("- port : 80\n- host: here\n"), [list(vec![port(), text("host: here")])]);
     assert_eq!(elements("- port : 80\nhost: here\n"), [list(vec![port()]), text("host: here")]);
     assert_eq!(elements("port : 80\n: here\n"), [pair(port(), text("here"))]);
-    assert_eq!(CdnfWriter::new().pair().text("a").expect("written").text("b\nc").expect("written").finish(), "a :\n    b\n    c\n");
+    assert_eq!(CdnfWriter::new().pair().text("a").text("b\nc").finish(), "a :\n    b\n    c\n");
 }
 
 /// Texts of several lines on either side of a pair, written, read back.
 #[test]
-fn pairs_of_several_lines_are_written_back() -> Result<(), CdnfError> {
+fn pairs_of_several_lines_are_written_back() {
     let lines = "b\nc";
     let written = CdnfWriter::new()
-        .pair().text("a")?.pair().text(lines)?.text("d")?
-        .pair().text(lines)?.pair().text("a")?.text(lines)?
-        .pair().text("a")?.pair().text("d")?.pair().text(lines)?.text(lines)?
+        .pair().text("a").pair().text(lines).text("d")
+        .pair().text(lines).pair().text("a").text(lines)
+        .pair().text("a").pair().text("d").pair().text(lines).text(lines)
         .finish();
     let expected = [
         pair(text("a"), pair(text(lines), text("d"))),
@@ -193,7 +193,6 @@ fn pairs_of_several_lines_are_written_back() -> Result<(), CdnfError> {
         pair(text("a"), pair(text("d"), pair(text(lines), text(lines)))),
     ];
     assert_eq!(elements(&written), expected, "{written}");
-    Ok(())
 }
 
 /// Each colon between spaces pairs what comes before it with all after it.
@@ -220,7 +219,7 @@ fn a_colon_not_alone_is_text() {
         assert_eq!(elements(each), [text(each)], "{each}");
         assert_eq!(elements(&format!("- {each}\n- x\n")), [list(vec![text(each), text("x")])], "{each}");
         assert_eq!(elements(&format!("k :\n{each}\n")), [pair(text("k"), text(each))], "{each}");
-        assert_eq!(elements(&CdnfWriter::new().text(each).expect("written").finish()), [text(each)], "{each}");
+        assert_eq!(elements(&CdnfWriter::new().text(each).finish()), [text(each)], "{each}");
     }
     assert_eq!(elements("- the second planet joins,\n  but routes across: 0\n- next\n"), [list(vec![text("the second planet joins,\nbut routes across: 0"), text("next")])]);
 }
@@ -242,7 +241,7 @@ fn a_colon_ending_a_line_pairs() {
     assert_eq!(elements("these are the\ncolors:\n- red\n"), [text("these are the"), pair(text("colors"), list(vec![text("red")]))]);
     assert_eq!(elements("name:"), [pair(text("name"), text(""))]);
     for each in ["likes:", "a\nb:", "a:\nb", "a: b:"] {
-        assert_eq!(elements(&CdnfWriter::new().text(each).expect("written").finish()), [text(each)], "{each}");
+        assert_eq!(elements(&CdnfWriter::new().text(each).finish()), [text(each)], "{each}");
     }
 }
 
@@ -297,10 +296,10 @@ fn colons_that_open_nothing_are_text() {
 /// its own.
 #[test]
 fn a_left_over_lines_is_written_back() -> Result<(), CdnfError> {
-    assert_eq!(elements(&CdnfWriter::new().pair().text("on two\nlines")?.text("right")?.finish()), [pair(text("on two\nlines"), text("right"))]);
-    let written = CdnfWriter::new().pair().pair().text("on two\nlines")?.list().text("a")?.end_list()?.text("b")?.finish();
+    assert_eq!(elements(&CdnfWriter::new().pair().text("on two\nlines").text("right").finish()), [pair(text("on two\nlines"), text("right"))]);
+    let written = CdnfWriter::new().pair().pair().text("on two\nlines").list().text("a").end_list()?.text("b").finish();
     assert_eq!(elements(&written), [pair(pair(text("on two\nlines"), list(vec![text("a")])), text("b"))]);
-    let written = CdnfWriter::new().list().pair().text("on two\nlines")?.text("right")?.text("last")?.end_list()?.finish();
+    let written = CdnfWriter::new().list().pair().text("on two\nlines").text("right").text("last").end_list()?.finish();
     assert_eq!(elements(&written), [list(vec![pair(text("on two\nlines"), text("right")), text("last")])]);
     Ok(())
 }
@@ -453,7 +452,7 @@ fn backslashes_are_written_back() -> Result<(), CdnfError> {
         texts.extend(longer);
     }
     for each in texts.iter().flat_map(|each| [each.clone(), format!("a : b{each}"), format!("a\nb{each}")]) {
-        let written = CdnfWriter::new().text(&each)?.pair().text(&each)?.text(&each)?.finish();
+        let written = CdnfWriter::new().text(&each).pair().text(&each).text(&each).finish();
         assert_eq!(elements(&written), [text(&each), pair(text(&each), text(&each))], "{written}");
         if !each.is_empty() && !each.contains('\n') {
             let written = CdnfWriter::new().section(&each)?.end_section().finish();
@@ -479,34 +478,33 @@ fn a_name_of_two_lines_is_refused_where_it_starts() {
 /// A section's name no line can hold is refused, on the line it would
 /// open.
 #[test]
-fn names_no_line_holds_are_refused() -> Result<(), CdnfError> {
+fn names_no_line_holds_are_refused() {
     for name in ["", "a\nb"] {
-        let refusal = CdnfWriter::new().text("before")?.section(name).err().expect("refused");
+        let refusal = CdnfWriter::new().text("before").section(name).err().expect("refused");
         assert_eq!(refusal.line, 3);
     }
-    Ok(())
 }
 
 /// Lefts of every kind, written, read back as built.
 #[test]
 fn every_left_is_written_back() -> Result<(), CdnfError> {
     let inner = || list(vec![text("x"), text("y")]);
-    let list_left = CdnfWriter::new().pair().list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    let list_left = CdnfWriter::new().pair().list().text("x").text("y").end_list()?.text("z").finish();
     assert_eq!(elements(&list_left), [pair(inner(), text("z"))], "{list_left}");
-    let list_left_inside = CdnfWriter::new().pair().text("a")?.pair().list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    let list_left_inside = CdnfWriter::new().pair().text("a").pair().list().text("x").text("y").end_list()?.text("z").finish();
     assert_eq!(elements(&list_left_inside), [pair(text("a"), pair(inner(), text("z")))], "{list_left_inside}");
-    let pair_left = CdnfWriter::new().pair().pair().text("a")?.list().text("x")?.text("y")?.end_list()?.text("z")?.finish();
+    let pair_left = CdnfWriter::new().pair().pair().text("a").list().text("x").text("y").end_list()?.text("z").finish();
     assert_eq!(elements(&pair_left), [pair(pair(text("a"), inner()), text("z"))], "{pair_left}");
-    let lists_both_sides = CdnfWriter::new().pair().list().text("x")?.text("y")?.end_list()?.list().text("x")?.text("y")?.end_list()?.text("after")?.finish();
+    let lists_both_sides = CdnfWriter::new().pair().list().text("x").text("y").end_list()?.list().text("x").text("y").end_list()?.text("after").finish();
     assert_eq!(elements(&lists_both_sides), [pair(inner(), inner()), text("after")], "{lists_both_sides}");
     let climbing = CdnfWriter::new()
         .list()
             .pair()
-                .pair().text("a")?.list()
-                    .pair().text("b")?.list().text("c")?.end_list()?
+                .pair().text("a").list()
+                    .pair().text("b").list().text("c").end_list()?
                 .end_list()?
-            .text("rightside")?
-            .text("d")?
+            .text("rightside")
+            .text("d")
         .end_list()?
         .finish();
     let held = list(vec![pair(text("b"), list(vec![text("c")]))]);
@@ -519,12 +517,12 @@ fn every_left_is_written_back() -> Result<(), CdnfError> {
 fn lists_on_a_left_are_written_back() -> Result<(), CdnfError> {
     let empty = || list(Vec::new());
     let written = CdnfWriter::new()
-        .pair().list().end_list()?.text("z")?
+        .pair().list().end_list()?.text("z")
         .pair().list().end_list()?.list().end_list()?
-        .pair().list().pair().text("a")?.list().end_list()?.end_list()?.text("z")?
-        .pair().list().text("a")?.pair().text("b")?.list().text("c")?.end_list()?.end_list()?.list().text("z")?.end_list()?
-        .pair().pair().list().end_list()?.list().text("y")?.end_list()?.text("z")?
-        .section("s")?.pair().list().end_list()?.text("z")?.end_section()
+        .pair().list().pair().text("a").list().end_list()?.end_list()?.text("z")
+        .pair().list().text("a").pair().text("b").list().text("c").end_list()?.end_list()?.list().text("z").end_list()?
+        .pair().pair().list().end_list()?.list().text("y").end_list()?.text("z")
+        .section("s")?.pair().list().end_list()?.text("z").end_section()
         .finish();
     let read = cdnf::parse(&written).expect(&written);
     let expected = [
@@ -543,10 +541,10 @@ fn lists_on_a_left_are_written_back() -> Result<(), CdnfError> {
 #[test]
 fn what_no_colon_can_reach_is_refused() -> Result<(), CdnfError> {
     assert!(CdnfWriter::new().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k")?.pair().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k")?.pair().pair().list().end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k")?.pair().list().pair().text("a")?.list().end_list()?.end_list().is_err());
-    assert!(CdnfWriter::new().pair().text("k")?.pair().list().pair().text("a")?.list().text("x")?.end_list()?.end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k").pair().list().end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k").pair().pair().list().end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k").pair().list().pair().text("a").list().end_list()?.end_list().is_err());
+    assert!(CdnfWriter::new().pair().text("k").pair().list().pair().text("a").list().text("x").end_list()?.end_list().is_err());
     Ok(())
 }
 
@@ -589,9 +587,9 @@ fn two_dashes_end_a_list() {
 fn every_list_end_is_written_back() -> Result<(), CdnfError> {
     let empty = |key: &str| pair(text(key), list(Vec::new()));
     let written = CdnfWriter::new()
-        .list().pair().text("a")?.list().end_list()?.pair().text("b")?.list().end_list()?.end_list()?
-        .list().pair().pair().text("a")?.list().end_list()?.text("z")?.end_list()?
-        .list().pair().text("k")?.pair().pair().text("a")?.list().text("x")?.end_list()?.text("z")?.end_list()?
+        .list().pair().text("a").list().end_list()?.pair().text("b").list().end_list()?.end_list()?
+        .list().pair().pair().text("a").list().end_list()?.text("z").end_list()?
+        .list().pair().text("k").pair().pair().text("a").list().text("x").end_list()?.text("z").end_list()?
         .finish();
     let expected = [
         list(vec![empty("a"), empty("b")]),
@@ -599,29 +597,27 @@ fn every_list_end_is_written_back() -> Result<(), CdnfError> {
         list(vec![pair(text("k"), pair(pair(text("a"), list(vec![text("x")])), text("z")))]),
     ];
     assert_eq!(elements(&written), expected, "{written}");
-    assert_eq!(CdnfWriter::new().list().pair().text("Bob")?.list().text("x")?.end_list()?.text("Ann")?.end_list()?.finish(), "- Bob :\n    - x\n    --\n- Ann\n--\n");
+    assert_eq!(CdnfWriter::new().list().pair().text("Bob").list().text("x").end_list()?.text("Ann").end_list()?.finish(), "- Bob :\n    - x\n    --\n- Ann\n--\n");
     Ok(())
 }
 
 /// A line's end is the same in quotes and out of them, whatever the file's
 /// line ends are.
 #[test]
-fn carriage_returns_are_part_of_a_line_end() -> Result<(), CdnfError> {
+fn carriage_returns_are_part_of_a_line_end() {
     let file = "a : \"b : c\n\nd\"\n- e\n  f\n";
     assert_eq!(elements(file), elements(&file.replace('\n', "\r\n")));
     assert_eq!(elements("\"a\rb\"\n"), [text("a\rb")]);
-    assert_eq!(elements(&CdnfWriter::new().text("a\r\nb: c")?.finish()), [text("a\nb: c")]);
-    Ok(())
+    assert_eq!(elements(&CdnfWriter::new().text("a\r\nb: c").finish()), [text("a\nb: c")]);
 }
 
 /// Texts that look like marks, written, read back as they are.
 #[test]
-fn awkward_texts_are_written_back() -> Result<(), CdnfError> {
+fn awkward_texts_are_written_back() {
     for each in ["", "- a", "-- a", "-", "--", "a : b", "a :", ":a", ":)", " : a", " :", "::", "::a", "12:54", "-5", "\"a", "a\"b", "<:->", "a<:->b", " a", "a\n\nb", "a\n- b", "a\n: b", "\\\"", "#ff8800", "\u{feff}", "\u{feff}a", "a\n--", "a\n-- b"] {
-        let written = CdnfWriter::new().text(each)?.finish();
+        let written = CdnfWriter::new().text(each).finish();
         assert_eq!(elements(&written), [text(each)], "{written}");
     }
-    Ok(())
 }
 
 /// A tree of most of the format, built by the writer, reads back as
@@ -629,35 +625,35 @@ fn awkward_texts_are_written_back() -> Result<(), CdnfError> {
 #[test]
 fn a_written_tree_reads_back() -> Result<(), CdnfError> {
     let written = CdnfWriter::new()
-        .text("before any section\non two lines")?
+        .text("before any section\non two lines")
         .section("first")?
-            .pair().text("name")?.text("smoke")?
-            .pair().text("a")?.pair().text("b")?.text("c")?
-            .pair().text("a body\ngoes on")?.text("and its pair\nindented lines\nread alike")?
+            .pair().text("name").text("smoke")
+            .pair().text("a").pair().text("b").text("c")
+            .pair().text("a body\ngoes on").text("and its pair\nindented lines\nread alike")
             .section("lists")?
-                .pair().text("items")?.list()
-                    .text("one")?
-                    .pair().text("two")?.text("paired")?
-                    .text("three\non two lines")?
-                    .pair().text("nested")?.list().text("inner one")?.text("inner two")?.end_list()?
-                    .text("back in the outer list")?
-                    .pair().text("spaced out")?.text("xd")?
-                    .pair().text("two deep")?.list().pair().text("one deep")?.list().text("c1")?.text("c2")?.end_list()?.end_list()?
-                    .text("back after two lists ended at once")?
-                    .pair().text("nested again")?.list().text("inner three")?.end_list()?
+                .pair().text("items").list()
+                    .text("one")
+                    .pair().text("two").text("paired")
+                    .text("three\non two lines")
+                    .pair().text("nested").list().text("inner one").text("inner two").end_list()?
+                    .text("back in the outer list")
+                    .pair().text("spaced out").text("xd")
+                    .pair().text("two deep").list().pair().text("one deep").list().text("c1").text("c2").end_list()?.end_list()?
+                    .text("back after two lists ended at once")
+                    .pair().text("nested again").list().text("inner three").end_list()?
                 .end_list()?
-                .text("after the list")?
+                .text("after the list")
                 .section("deeper")?
-                    .pair().text("key")?.text("value after a blank line")?
+                    .pair().text("key").text("value after a blank line")
                 .end_section()
             .end_section()
             .section("quotes")?
-                .pair().text("a quoted key: with a colon")?.text("a value\non two lines, \"escaped\" and C:\\games\\ on")?
-                .pair().text("he said \"hi\"")?.text("a quote mid-text is text")?
+                .pair().text("a quoted key: with a colon").text("a value\non two lines, \"escaped\" and C:\\games\\ on")
+                .pair().text("he said \"hi\"").text("a quote mid-text is text")
             .end_section()
         .end_section()
         .section("second")?
-            .list().text("last")?.end_list()?
+            .list().text("last").end_list()?
         .end_section()
         .finish();
     let deeper = section("deeper", vec![pair(text("key"), text("value after a blank line"))], Vec::new());
